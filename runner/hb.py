@@ -248,7 +248,7 @@ def run_one(vmm, os_name, vcpus, reps, kernel, initrd, mem_mib, boot_timeout):
     if launcher is None:
         return {"vmm": vmm, "os": os_name, "vcpus": vcpus, "status": "N/A",
                 "reason": f"no adapter for {vmm}"}
-    cold, cpu, rss, cycles, thru = [], [], [], [], []
+    cold, cold_guest, cpu, rss, cycles, thru = [], [], [], [], [], []
     base = []  # VMM footprint = RSS minus guest-RAM mapping, measured on the booted run too
     overhead = []  # VMM-only RSS (pre-boot), measured once by the caller
     for _ in range(reps):
@@ -286,6 +286,8 @@ def run_one(vmm, os_name, vcpus, reps, kernel, initrd, mem_mib, boot_timeout):
                 # throughput = total ALU iterations completed / elapsed (iters is fixed per core)
                 thru.append((n * ITERS) / el if el > 0 else 0.0)
             cold.append(host_cold)
+            if gi_ready is not None:
+                cold_guest.append(gi_ready)  # guest's own clock at BENCHREADY: fair cross-VMM cold start
             if rss_v: rss.append(rss_v / 1024.0)
             killpg(proc)
         finally:
@@ -294,6 +296,7 @@ def run_one(vmm, os_name, vcpus, reps, kernel, initrd, mem_mib, boot_timeout):
     return {
         "vmm": vmm, "os": os_name, "vcpus": vcpus, "status": "OK",
         "cold_start_host_s": med(cold),
+        "cold_start_guest_s": med(cold_guest),
         "cpu_compute_guest_s": med(cpu),
         "cpu_compute_cycles": med(cycles),
         "cpu_throughput_ops_s": med(thru),
@@ -331,7 +334,7 @@ def main():
         json.dump(results, f, indent=2)
     # summary table
     print("\n## cold start (host s) / compute (guest s) / idle RSS (MiB)\n")
-    print("| vmm | vcpus | cold_start(s) | compute(s) | throughput(Gops/s) | vmm_base(MiB) | preboot_overhead(MiB) | booted_rss(MiB) |")
+    print("| vmm | vcpus | cold_host(s) | cold_guest(s) | compute(s) | throughput(Gops/s) | vmm_base(MiB) | booted_rss(MiB) |")
     print("|---|---|---|---|---|---|---|---|")
     for r in results:
         if r["status"] != "OK":
@@ -340,7 +343,7 @@ def main():
             def f(x, d=3): return f"{x:.{d}f}" if isinstance(x, float) else (x if x is not None else "-")
             tp = r.get('cpu_throughput_ops_s')
             tps = f"{tp/1e9:.1f}" if tp else "-"
-            print(f"| {r['vmm']} | {r['vcpus']} | {f(r['cold_start_host_s'])} | {f(r['cpu_compute_guest_s'])} | {tps} | {f(r.get('booted_vmm_base_mib'),1)} | {f(r.get('vmm_overhead_mib'),1)} | {f(r['booted_rss_mib'],1)} |")
+            print(f"| {r['vmm']} | {r['vcpus']} | {f(r['cold_start_host_s'])} | {f(r.get('cold_start_guest_s'))} | {f(r['cpu_compute_guest_s'])} | {tps} | {f(r.get('booted_vmm_base_mib'),1)} | {f(r['booted_rss_mib'],1)} |")
 
 if __name__ == "__main__":
     main()

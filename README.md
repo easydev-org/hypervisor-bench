@@ -30,11 +30,14 @@ command, and every guest must be *actually executing* (not just "booted") before
 
 ### Dimensions
 
-1. **Cold start** (`cold_start`)
-   - **host wall** = process spawn → guest signals readiness on the control channel.
-   - **guest-internal** = the guest's own monotonic clock at the readiness marker (excludes host
-     process startup and VMM init) — the apples-to-apples cross-VMM figure.
-   - Measured at **1 / 2 / 4 / 8 vCPU** (SMP scaling of boot).
+1. **Cold start** (`cold_start`) — reported two ways:
+   - **`cold_host`** = host wall, process spawn → the readiness marker reaches the host.
+   - **`cold_guest`** = the guest's OWN clock at the readiness marker. This is the fair cross-VMM
+     figure: it excludes host process startup and, importantly, **serial-drain backlog** (if a VMM's
+     UART drains slower than the guest produces boot output, `cold_host` is inflated even though the
+     guest is already ready — `cold_guest` is not).
+   - Measured at **1 / 2 / 4 / 8 vCPU**. Measured here: ehyp `cold_guest` 0.35→0.29s (flat 1→8 vCPU),
+     FC 0.32→0.24s, qemu-microvm ~1.5s.
 
 2. **SMP compute scaling** (`cpu_scale`)
    - After boot, the guest runs a **fixed, deterministic CPU-bound workload** on N worker threads
