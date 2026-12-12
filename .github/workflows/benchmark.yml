@@ -73,12 +73,13 @@ jobs:
 
       - name: Run 5-VMM comparison (sequential, same runner)
         run: |
+          mkdir -p results/${{ matrix.os }}
           python3 runner/hb.py \
             --vmm "${{ github.event.inputs.vmms || 'qemu,ehyp,firecracker,cloud-hypervisor,openvmm' }}" \
             --os "${{ matrix.os }}" \
             --vcpus "${{ github.event.inputs.vcpus || '1,2,4,8' }}" \
             --reps "${{ github.event.inputs.reps || '3' }}" \
-            --out results/${{ matrix.os }} | tee results/run-${{ matrix.os }}.txt
+            --out results/${{ matrix.os }} | tee results/${{ matrix.os }}/summary.txt
 
       - name: Upload results
         if: always()

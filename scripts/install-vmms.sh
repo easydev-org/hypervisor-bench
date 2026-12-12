@@ -44,13 +44,17 @@ fi
 
 # ---- openvmm 0.6 (build from vendored tarball) ---------------------------------------------
 if [ ! -x "$VMM_DIR/openvmm" ] && [ "${SKIP_OPENVMM:-0}" != "1" ]; then
-  echo "  openvmm: building from source (slow)..."
-  dl https://github.com/microsoft/openvmm/releases/download/openvmm-v0.6.0/openvmm-0.6.0-vendor.tar.gz \
-     "$VMM_DIR/openvmm-vendor.tar.gz"
-  mkdir -p "$VMM_DIR/openvmm-src"
-  tar -xzf "$VMM_DIR/openvmm-vendor.tar.gz" -C "$VMM_DIR/openvmm-src"
-  ( cd "$VMM_DIR/openvmm-src" && cargo build --release --offline -p openvmm 2>&1 | tail -5
-    cp target/release/openvmm "$VMM_DIR/openvmm" )
+  if ! command -v cargo >/dev/null 2>&1; then
+    echo "  openvmm: skipped (cargo not on PATH; set SKIP_OPENVMM=1 to silence). Benchmark reports N/A."
+  else
+    echo "  openvmm: building from source (slow)..."
+    dl https://github.com/microsoft/openvmm/releases/download/openvmm-v0.6.0/openvmm-0.6.0-vendor.tar.gz \
+       "$VMM_DIR/openvmm-vendor.tar.gz"
+    mkdir -p "$VMM_DIR/openvmm-src"
+    tar -xzf "$VMM_DIR/openvmm-vendor.tar.gz" -C "$VMM_DIR/openvmm-src"
+    ( cd "$VMM_DIR/openvmm-src" && cargo build --release --offline -p openvmm 2>&1 | tail -5
+      cp target/release/openvmm "$VMM_DIR/openvmm" ) || echo "  openvmm: build failed (benchmark reports N/A)"
+  fi
 fi
 
 # ---- qemu (distro package; caller should apt-get install qemu-system-x86) -------------------
