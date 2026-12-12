@@ -167,12 +167,16 @@ def _overhead_firecracker(kernel, initrd, mem_mib):
         shutil.rmtree(d, ignore_errors=True)
 
 # ---- per-VMM launchers: each returns (Popen, serial_log_path) -------------------------------
+def guest_cmdline(a):
+    # Pass the workload mode+amount as init argv after '--' (the kernel hands these to /init).
+    return f"console=ttyS0 panic=-1 -- {a.workload} {a.amount}"
+
 def launch_qemu(a):
     log = os.path.join(a.workdir, "serial.log")
     cmd = [binpath("QEMU_BIN", "/usr/bin/qemu-system-x86_64", "qemu-system-x86_64"),
            "-M", "microvm,accel=kvm", "-cpu", "Skylake-Client",
            "-m", str(a.mem_mib), "-smp", str(a.vcpus), "-kernel", a.kernel, "-initrd", a.initrd,
-           "-append", "console=ttyS0 panic=-1", "-serial", "file:" + log,
+           "-append", guest_cmdline(a), "-serial", "file:" + log,
            "-display", "none", "-monitor", "none", "-no-reboot"]
     return subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                             start_new_session=True), log
@@ -188,7 +192,7 @@ work_dir = "{a.workdir}"
 serial_log = "{log}"
 kernel = "{a.kernel}"
 initrd = "{a.initrd}"
-cmdline = "console=ttyS0 panic=-1"
+cmdline = "{guest_cmdline(a)}"
 acpi = true
 mptable = true
 pit = true
@@ -206,7 +210,7 @@ def launch_firecracker(a):
     with open(cfg, "w") as f:
         json.dump({
             "boot-source": {"kernel_image_path": a.kernel, "initrd_path": a.initrd,
-                            "boot_args": "console=ttyS0 panic=-1"},
+                            "boot_args": guest_cmdline(a)},
             "drives": [],
             "machine-config": {"vcpu_count": a.vcpus, "mem_size_mib": a.mem_mib, "smt": False},
         }, f)
@@ -222,7 +226,7 @@ def launch_cloud_hypervisor(a):
     ch = binpath("CH_BIN", "/opt/vmm3/ch", "cloud-hypervisor")
     log = os.path.join(a.workdir, "serial.log")
     cmd = [ch, "--kernel", a.kernel, "--initramfs", a.initrd,
-           "--cmdline", "console=ttyS0 panic=-1", "--cpus", f"boot={a.vcpus}",
+           "--cmdline", guest_cmdline(a), "--cpus", f"boot={a.vcpus}",
            "--memory", f"size={a.mem_mib}M", "--serial", "file=" + log, "--console", "off"]
     return subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL, start_new_session=True), log
@@ -231,11 +235,14 @@ def launch_openvmm(a):
     ov = binpath("OPENVMM_BIN", "/opt/vmm/openvmm", "openvmm")
     log = os.path.join(a.workdir, "serial.log")
     cmd = [ov, "--kernel", a.kernel, "--initrd", a.initrd,
-           "--cmdline", "console=ttyS0 panic=-1",
+           "--cmdline", guest_cmdline(a),
            "--processors", str(a.vcpus), "--memory", f"{a.mem_mib}M",
            "--com1", "file=" + log, "--single-process"]
-    return subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL, start_new_session=True), log
+    # openvmm runs a REPL "controller" on stdin; on stdin EOF it STOPS the VM ("controller RPC channel
+    # closed"). Keep stdin open with a pipe we never close until teardown, so the VM stays running.
+    p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    return p, log
 
 LAUNCHERS = {"qemu": launch_qemu, "ehyp": launch_ehyp,
              "firecracker": launch_firecracker, "cloud-hypervisor": launch_cloud_hypervisor,
@@ -243,7 +250,7 @@ LAUNCHERS = {"qemu": launch_qemu, "ehyp": launch_ehyp,
 
 class Args: pass
 
-def run_one(vmm, os_name, vcpus, reps, kernel, initrd, mem_mib, boot_timeout):
+def run_one(vmm, os_name, vcpus, reps, kernel, initrd, mem_mib, boot_timeout, workload="cpu", amount=ITERS):
     launcher = LAUNCHERS.get(vmm)
     if launcher is None:
         return {"vmm": vmm, "os": os_name, "vcpus": vcpus, "status": "N/A",
@@ -254,7 +261,7 @@ def run_one(vmm, os_name, vcpus, reps, kernel, initrd, mem_mib, boot_timeout):
     for _ in range(reps):
         d = tempfile.mkdtemp(prefix=f"hb-{vmm}-{vcpus}-")
         a = Args(); a.workdir = d; a.kernel = kernel; a.initrd = initrd
-        a.vcpus = vcpus; a.mem_mib = mem_mib
+        a.vcpus = vcpus; a.mem_mib = mem_mib; a.workload = workload; a.amount = amount
         try:
             try:
                 proc, log = launcher(a)
@@ -268,23 +275,37 @@ def run_one(vmm, os_name, vcpus, reps, kernel, initrd, mem_mib, boot_timeout):
                         "reason": "no BENCHREADY before timeout"}
             host_cold = time.perf_counter() - t0
             gi_ready = guest_clock(log, "BENCHREADY")
-            # wait for CPUALL
-            if wait_marker(log, "CPUALL", time.perf_counter(), 60) is None:
+            # Wait for the workload's result marker (depends on workload).
+            marker = {"cpu": "CPUALL", "serial": "SERIALTHRU", "disk": "DISKIO"}.get(workload, "CPUALL")
+            if wait_marker(log, marker, time.perf_counter(), 120) is None:
                 killpg(proc)
                 return {"vmm": vmm, "os": os_name, "vcpus": vcpus, "status": "FAIL",
-                        "reason": "no CPUALL"}
+                        "reason": f"no {marker}"}
             rss_v = proc_group_rss(proc)
             tot, gst = smaps_split(proc.pid, mem_mib)
             if tot is not None and gst is not None:
                 base.append((tot - gst) / 1024.0)
-            m = re.search(rb"CPUALL ncpu=(\d+) elapsed_us=(\d+) cycles=(\d+)", read_log(log))
-            gi_cpuall = guest_clock(log, "CPUALL")
-            if m and gi_ready is not None and gi_cpuall is not None:
-                n = int(m.group(1)); el = int(m.group(2)) / 1e6
-                cpu.append((gi_cpuall - gi_ready))
-                cycles.append(int(m.group(3)))
-                # throughput = total ALU iterations completed / elapsed (iters is fixed per core)
-                thru.append((n * ITERS) / el if el > 0 else 0.0)
+            data = read_log(log)
+            if workload == "cpu":
+                m = re.search(rb"CPUALL ncpu=(\d+) elapsed_us=(\d+) cycles=(\d+)", data)
+                gi_wl = guest_clock(log, "CPUALL")
+                if m and gi_ready is not None and gi_wl is not None:
+                    n = int(m.group(1)); el = int(m.group(2)) / 1e6
+                    cpu.append((gi_wl - gi_ready))
+                    cycles.append(int(m.group(3)))
+                    thru.append((n * ITERS) / el if el > 0 else 0.0)
+            elif workload == "serial":
+                m = re.search(rb"SERIALTHRU bytes=(\d+) elapsed_us=(\d+) cycles=(\d+)", data)
+                if m:
+                    el = int(m.group(2)) / 1e6
+                    thru.append(int(m.group(1)) / el if el > 0 else 0.0)  # bytes/s
+                    cycles.append(int(m.group(3)))
+            elif workload == "disk":
+                m = re.search(rb"DISKIO bytes=(\d+) elapsed_us=(\d+) cycles=(\d+)", data)
+                if m:
+                    el = int(m.group(2)) / 1e6
+                    thru.append(int(m.group(1)) / el if el > 0 else 0.0)  # bytes/s
+                    cycles.append(int(m.group(3)))
             cold.append(host_cold)
             if gi_ready is not None:
                 cold_guest.append(gi_ready)  # guest's own clock at BENCHREADY: fair cross-VMM cold start
@@ -316,16 +337,24 @@ def main():
     ap.add_argument("--initrd", default=DEFAULT_INITRD)
     ap.add_argument("--mem-mib", type=int, default=512)
     ap.add_argument("--boot-timeout", type=float, default=30.0)
+    ap.add_argument("--workload", default="cpu", choices=["cpu", "serial", "disk"],
+                    help="guest workload: cpu compute (default), serial console throughput, disk read")
+    ap.add_argument("--amount", type=int, default=0,
+                    help="workload amount: ALU iters/thread (cpu) or bytes (serial/disk); 0=default")
     ap.add_argument("--out", default=os.path.join(ROOT, "results"))
     a = ap.parse_args()
     vcpus = [int(x) for x in a.vcpus.split(",")]
     vmms = a.vmm.split(",")
+    amount = a.amount
+    if amount == 0:
+        amount = {"cpu": ITERS, "serial": 20_000_000, "disk": 64 << 20}.get(a.workload, ITERS)
     os.makedirs(a.out, exist_ok=True)
     results = []
     for vmm in vmms:
         ov = vmm_overhead_mib(vmm, a.kernel, a.initrd, a.mem_mib)
         for vcpu in vcpus:
-            r = run_one(vmm, a.os, vcpu, a.reps, a.kernel, a.initrd, a.mem_mib, a.boot_timeout)
+            r = run_one(vmm, a.os, vcpu, a.reps, a.kernel, a.initrd, a.mem_mib, a.boot_timeout,
+                        workload=a.workload, amount=amount)
             r["vmm_overhead_mib"] = ov
             print(json.dumps(r), flush=True)
             results.append(r)
@@ -333,17 +362,22 @@ def main():
     with open(os.path.join(a.out, f"run-{stamp}.json"), "w") as f:
         json.dump(results, f, indent=2)
     # summary table
-    print("\n## cold start (host s) / compute (guest s) / idle RSS (MiB)\n")
-    print("| vmm | vcpus | cold_host(s) | cold_guest(s) | compute(s) | throughput(Gops/s) | vmm_base(MiB) | booted_rss(MiB) |")
-    print("|---|---|---|---|---|---|---|---|")
+    print(f"\n## workload={a.workload} — cold start / result / idle RSS\n")
+    print("| vmm | vcpus | cold_host(s) | cold_guest(s) | throughput | vmm_base(MiB) | booted_rss(MiB) |")
+    print("|---|---|---|---|---|---|---|")
     for r in results:
         if r["status"] != "OK":
             print(f"| {r['vmm']} | {r['vcpus']} | {r['status']} ({r.get('reason','')}) | | | |")
         else:
             def f(x, d=3): return f"{x:.{d}f}" if isinstance(x, float) else (x if x is not None else "-")
             tp = r.get('cpu_throughput_ops_s')
-            tps = f"{tp/1e9:.1f}" if tp else "-"
-            print(f"| {r['vmm']} | {r['vcpus']} | {f(r['cold_start_host_s'])} | {f(r.get('cold_start_guest_s'))} | {f(r['cpu_compute_guest_s'])} | {tps} | {f(r.get('booted_vmm_base_mib'),1)} | {f(r['booted_rss_mib'],1)} |")
+            if tp and a.workload == "cpu":
+                tps = f"{tp/1e9:.1f} Gops/s"
+            elif tp:
+                tps = f"{tp/1e6:.1f} MB/s"
+            else:
+                tps = "-"
+            print(f"| {r['vmm']} | {r['vcpus']} | {f(r['cold_start_host_s'])} | {f(r.get('cold_start_guest_s'))} | {tps} | {f(r.get('booted_vmm_base_mib'),1)} | {f(r['booted_rss_mib'],1)} |")
 
 if __name__ == "__main__":
     main()

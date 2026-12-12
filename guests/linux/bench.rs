@@ -1,10 +1,14 @@
-// Guest benchmark agent (Linux initramfs init). Runs immediately after boot:
-//   1. print "BENCHREADY" (+ ncpu, detected via /proc/cpuinfo)
-//   2. run a deterministic CPU workload on `ncpu` threads; time it with CLOCK_MONOTONIC and rdtsc
-//   3. print "CPUALL ncpu=N elapsed_us=T cycles=C per_thread_cycles=..." then idle.
-// The harness measures cold-start (spawn->BENCHREADY) and compute time (BENCHREADY->CPUALL from the
-// guest's own clock, plus cycle counts that are VMM-invariant).
-use std::io::Write;
+// Guest benchmark agent (Linux initramfs init). After SMP is up it prints BENCHREADY, then runs the
+// workload selected by argv[2] (default "cpu"), and prints a result line the harness parses:
+//
+//   cpu    -> "CPUALL ncpu=N elapsed_us=T cycles=C sum=..."   (deterministic ALU on N threads + rdtsc)
+//   serial -> "SERIALTHRU bytes=N elapsed_us=T"               (write N bytes to the serial console)
+//   disk   -> "DISKIO bytes=N elapsed_us=T dev=..."           (sequential read from the first virtio-blk)
+//
+// argv[1] = per-core ALU iterations (cpu mode) or byte count (serial/disk mode).
+// The harness measures cold-start (spawn->BENCHREADY) and each workload's guest-clock elapsed time and
+// VMM-invariant rdtsc cycles.
+use std::io::{Read, Write};
 
 fn klog(m: &str) {
     if let Ok(mut f) = std::fs::OpenOptions::new().write(true).open("/dev/kmsg") {
@@ -33,38 +37,7 @@ fn work(seed: u64, iters: u64) -> u64 {
     acc
 }
 
-fn main() {
-    // Wait for SMP to finish bringing up secondary CPUs: /proc/cpuinfo lists a "processor" line per
-    // online CPU. Poll until the count is stable for a few iterations (APs come online asynchronously
-    // right after PID1 starts), so BENCHREADY reflects a fully-SMP guest.
-    let count_cpus = || {
-        // std::thread::available_parallelism() uses sched_getaffinity(2) — no /proc needed, and in the
-        // guest it reflects the guest's online CPUs (what we want to scale across). (Reading
-        // /proc/cpuinfo returned 1 because this init runs before /proc is mounted.)
-        std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).max(1)
-    };
-    let mut ncpu = count_cpus();
-    let mut stable = 0;
-    for _ in 0..2000 {
-        std::thread::sleep(std::time::Duration::from_millis(5));
-        let c = count_cpus();
-        if c == ncpu {
-            stable += 1;
-            if stable >= 10 {
-                break;
-            }
-        } else {
-            ncpu = c;
-            stable = 0;
-        }
-    }
-    klog(&format!("BENCHREADY ncpu={}", ncpu));
-
-    let iters: u64 = std::env::args()
-        .nth(1)
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(60_000_000);
-
+fn run_cpu(ncpu: usize, iters: u64) {
     let t0 = std::time::Instant::now();
     let c0 = rdtsc();
     let mut hs = Vec::new();
@@ -84,6 +57,102 @@ fn main() {
         c1.wrapping_sub(c0),
         sum
     ));
+}
+
+// Serial console throughput: write `bytes` of a fixed pattern to the UART. The VMM drains the guest's
+// THR writes at its own rate; we time the guest-side writes (guest clock), so a VMM whose UART model
+// backs up will show a larger elapsed time. Uses /dev/console (ttyS0).
+fn run_serial(bytes: u64) {
+    let mut total: u64 = 0;
+    let buf = [b'.'; 4096];
+    let t0 = std::time::Instant::now();
+    let c0 = rdtsc();
+    if let Ok(mut f) = std::fs::OpenOptions::new().write(true).open("/dev/console") {
+        while total < bytes {
+            let n = ((bytes - total).min(buf.len() as u64)) as usize;
+            if f.write_all(&buf[..n]).is_err() {
+                break;
+            }
+            total += n as u64;
+        }
+    }
+    let c1 = rdtsc();
+    let el = t0.elapsed();
+    klog(&format!(
+        "SERIALTHRU bytes={} elapsed_us={} cycles={}",
+        total,
+        el.as_micros(),
+        c1.wrapping_sub(c0)
+    ));
+}
+
+// Disk IO: find the first virtio-blk block device and read it sequentially for `bytes`.
+fn run_disk(bytes: u64) {
+    let mut dev = None;
+    for name in ["/dev/vda", "/dev/vdb", "/dev/sda"] {
+        if std::path::Path::new(name).exists() {
+            dev = Some(name.to_string());
+            break;
+        }
+    }
+    let Some(dev) = dev else {
+        klog("DISKIO bytes=0 elapsed_us=0 dev=none");
+        return;
+    };
+    let mut total: u64 = 0;
+    let mut buf = vec![0u8; 1 << 20];
+    let t0 = std::time::Instant::now();
+    let c0 = rdtsc();
+    if let Ok(mut f) = std::fs::OpenOptions::new().read(true).open(&dev) {
+        while total < bytes {
+            let want = ((bytes - total).min(buf.len() as u64)) as usize;
+            match f.read(&mut buf[..want]) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => total += n as u64,
+            }
+        }
+    }
+    let c1 = rdtsc();
+    let el = t0.elapsed();
+    klog(&format!(
+        "DISKIO bytes={} elapsed_us={} cycles={} dev={}",
+        total,
+        el.as_micros(),
+        c1.wrapping_sub(c0),
+        dev
+    ));
+}
+
+fn main() {
+    // Wait for SMP to finish bringing up secondary CPUs. available_parallelism() uses
+    // sched_getaffinity(2) — no /proc needed, and in the guest it reflects the online CPUs.
+    let count_cpus = || {
+        std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).max(1)
+    };
+    let mut ncpu = count_cpus();
+    let mut stable = 0;
+    for _ in 0..2000 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let c = count_cpus();
+        if c == ncpu {
+            stable += 1;
+            if stable >= 10 {
+                break;
+            }
+        } else {
+            ncpu = c;
+            stable = 0;
+        }
+    }
+    klog(&format!("BENCHREADY ncpu={}", ncpu));
+
+    let mode = std::env::args().nth(1).unwrap_or_else(|| "cpu".into());
+    let arg: u64 = std::env::args().nth(2).and_then(|s| s.parse().ok()).unwrap_or(60_000_000);
+    match mode.as_str() {
+        "serial" => run_serial(arg),
+        "disk" => run_disk(arg),
+        _ => run_cpu(ncpu, arg),
+    }
     // Idle forever (harness kills us).
     loop {
         std::thread::sleep(std::time::Duration::from_secs(1));
