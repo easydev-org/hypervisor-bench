@@ -44,7 +44,7 @@ jobs:
           ls -l /dev/kvm; nproc; free -m | head -2
           uname -a
 
-      - name: Ensure prerequisites (tolerant: runner may already be provisioned)
+      - name: "Ensure prerequisites (tolerant: runner may already be provisioned)"
         run: |
           SUDO=""; [ "$(id -u)" != 0 ] && SUDO="sudo"
           $SUDO apt-get update -y || true
