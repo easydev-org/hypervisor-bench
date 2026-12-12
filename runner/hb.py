@@ -12,6 +12,14 @@ shape (see docs/vmm-configs.md). Unsupported combos are reported N/A with a reas
 """
 import argparse, json, os, re, shutil, subprocess, sys, time, signal, tempfile
 
+def binpath(env, default, name):
+    """Resolve a VMM binary: $env override, else PATH, else $default, else the bare name."""
+    v = os.environ.get(env)
+    if v and os.path.exists(v): return v
+    p = shutil.which(name)
+    if p: return p
+    return default if os.path.exists(default) else name
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_KERNEL = "/disks/easyfsmod/selfbuilt/linux-7.3.8/vmlinuz"
 DEFAULT_INITRD = "/opt/vmm-linux.cpio.gz"
@@ -123,7 +131,7 @@ pit = true
 irqchip = "kernel"
 smp = false
 ''')
-        p = subprocess.Popen(["ehyp", "run", "--config", toml, "--no-boot"],
+        p = subprocess.Popen([binpath("EHYP_BIN", "/usr/local/bin/ehyp", "ehyp"), "run", "--config", toml, "--no-boot"],
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL, start_new_session=True)
         time.sleep(1.5)
@@ -135,7 +143,7 @@ smp = false
 
 def _overhead_firecracker(kernel, initrd, mem_mib):
     import shutil as _sh
-    fc = os.environ.get("FC_BIN", "/opt/vmm3/release-v1.18.0-x86_64/firecracker-v1.18.0-x86_64")
+    fc = binpath("FC_BIN", "/opt/vmm3/release-v1.18.0-x86_64/firecracker-v1.18.0-x86_64", "firecracker")
     if not os.path.exists(fc): return None
     d = tempfile.mkdtemp(prefix="hb-fcnb-")
     sock = os.path.join(d, "fc.sock")
@@ -161,7 +169,8 @@ def _overhead_firecracker(kernel, initrd, mem_mib):
 # ---- per-VMM launchers: each returns (Popen, serial_log_path) -------------------------------
 def launch_qemu(a):
     log = os.path.join(a.workdir, "serial.log")
-    cmd = ["qemu-system-x86_64", "-M", "microvm,accel=kvm", "-cpu", "Skylake-Client",
+    cmd = [binpath("QEMU_BIN", "/usr/bin/qemu-system-x86_64", "qemu-system-x86_64"),
+           "-M", "microvm,accel=kvm", "-cpu", "Skylake-Client",
            "-m", str(a.mem_mib), "-smp", str(a.vcpus), "-kernel", a.kernel, "-initrd", a.initrd,
            "-append", "console=ttyS0 panic=-1", "-serial", "file:" + log,
            "-display", "none", "-monitor", "none", "-no-reboot"]
@@ -186,12 +195,12 @@ pit = true
 irqchip = "kernel"
 smp = true
 ''')
-    cmd = ["ehyp", "run", "--config", toml]
+    cmd = [binpath("EHYP_BIN", "/usr/local/bin/ehyp", "ehyp"), "run", "--config", toml]
     return subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL, start_new_session=True), log
 
 def launch_firecracker(a):
-    fc = os.environ.get("FC_BIN", "/opt/vmm3/release-v1.18.0-x86_64/firecracker-v1.18.0-x86_64")
+    fc = binpath("FC_BIN", "/opt/vmm3/release-v1.18.0-x86_64/firecracker-v1.18.0-x86_64", "firecracker")
     log = os.path.join(a.workdir, "serial.log")
     cfg = os.path.join(a.workdir, "cfg.json")
     with open(cfg, "w") as f:
@@ -210,7 +219,7 @@ def launch_firecracker(a):
     return p, log
 
 def launch_cloud_hypervisor(a):
-    ch = os.environ.get("CH_BIN", "/opt/vmm3/ch")
+    ch = binpath("CH_BIN", "/opt/vmm3/ch", "cloud-hypervisor")
     log = os.path.join(a.workdir, "serial.log")
     cmd = [ch, "--kernel", a.kernel, "--initramfs", a.initrd,
            "--cmdline", "console=ttyS0 panic=-1", "--cpus", f"boot={a.vcpus}",
@@ -218,8 +227,19 @@ def launch_cloud_hypervisor(a):
     return subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL, start_new_session=True), log
 
+def launch_openvmm(a):
+    ov = binpath("OPENVMM_BIN", "/opt/vmm/openvmm", "openvmm")
+    log = os.path.join(a.workdir, "serial.log")
+    cmd = [ov, "--kernel", a.kernel, "--initrd", a.initrd,
+           "--cmdline", "console=ttyS0 panic=-1",
+           "--processors", str(a.vcpus), "--memory", f"{a.mem_mib}M",
+           "--com1", "file=" + log, "--single-process"]
+    return subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, start_new_session=True), log
+
 LAUNCHERS = {"qemu": launch_qemu, "ehyp": launch_ehyp,
-             "firecracker": launch_firecracker, "cloud-hypervisor": launch_cloud_hypervisor}
+             "firecracker": launch_firecracker, "cloud-hypervisor": launch_cloud_hypervisor,
+             "openvmm": launch_openvmm}
 
 class Args: pass
 
@@ -236,7 +256,11 @@ def run_one(vmm, os_name, vcpus, reps, kernel, initrd, mem_mib, boot_timeout):
         a = Args(); a.workdir = d; a.kernel = kernel; a.initrd = initrd
         a.vcpus = vcpus; a.mem_mib = mem_mib
         try:
-            proc, log = launcher(a)
+            try:
+                proc, log = launcher(a)
+            except FileNotFoundError as e:
+                return {"vmm": vmm, "os": os_name, "vcpus": vcpus, "status": "N/A",
+                        "reason": f"binary not installed: {e.filename}"}
             t0 = time.perf_counter()
             if wait_marker(log, "BENCHREADY", t0, boot_timeout) is None:
                 killpg(proc)

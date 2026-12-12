@@ -1,0 +1,67 @@
+name: benchmark
+# All five VMMs run SEQUENTIALLY inside ONE self-hosted runner job, so a single row of the comparison
+# is never split across machines (no cross-runner CPU/RAM/kernel variance). The matrix dimension is
+# OS only; every OS keeps the 5 VMMs in the same job on the same host.
+#
+# Requires a self-hosted runner with /dev/kvm (GitHub-hosted runners have no nested KVM). Label it
+# `kvm` (or override runs-on). Everything the job installs goes under /opt/vmm; guests under /tmp/hb.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      vcpus:
+        description: "comma-separated vCPU counts"
+        default: "1,2,4,8"
+      reps:
+        description: "repetitions per cell"
+        default: "3"
+
+jobs:
+  bench:
+    runs-on: [self-hosted, linux, kvm]
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [linux]          # freebsd/netbsd added once their microvm kernels are provisioned
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify KVM
+        run: |
+          test -c /dev/kvm || { echo "::error::no /dev/kvm on this runner"; exit 1; }
+          ls -l /dev/kvm; nproc; free -m | head -2
+
+      - name: Install guests + VMMs (same host, one job)
+        env:
+          EHYP_BIN: ${{ vars.EHYP_BIN }}
+          EHYP_URL: ${{ vars.EHYP_URL }}
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y qemu-system-x86 qemu-system-common busybox-static cpio gzip curl
+          bash scripts/install-vmms.sh
+          echo "/opt/vmm" >> "$GITHUB_PATH"
+
+      - name: Build Linux benchmark guest
+        run: |
+          sudo rustup target add x86_64-unknown-linux-musl || true
+          rustc -O --edition 2021 --target x86_64-unknown-linux-musl \
+                -C target-feature=+crt-static guests/linux/bench.rs -o /tmp/bench
+          bash guests/linux/build.sh /tmp/bench
+
+      - name: Run 5-VMM comparison (sequential, same runner)
+        run: |
+          python3 runner/hb.py \
+            --vmm qemu,ehyp,firecracker,cloud-hypervisor,openvmm \
+            --os "${{ matrix.os }}" \
+            --vcpus "${{ github.event.inputs.vcpus || '1,2,4,8' }}" \
+            --reps "${{ github.event.inputs.reps || '3' }}" \
+            --out results/${{ matrix.os }}
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: results-${{ matrix.os }}
+          path: results/**

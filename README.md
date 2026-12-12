@@ -109,6 +109,15 @@ docs/              methodology, per-VMM config notes
 # -> results/<date>/<vmm>-<os>-<vcpu>.json + results/summary.md
 ```
 
+## CI — all 5 VMMs, one runner, sequential
+
+`.github/workflows/benchmark.yml` runs every VMM **sequentially inside a single job** on one
+self-hosted runner with `/dev/kvm` (GitHub-hosted runners have no nested KVM). The matrix dimension is
+**OS only** — each OS keeps all 5 VMMs in the same job/host, so a comparison row is never split across
+machines (no cross-runner CPU/RAM/kernel variance). `scripts/install-vmms.sh` fetches qemu/CH/FC,
+takes ehyp from `EHYP_BIN`/`EHYP_URL`, and builds OpenVMM from its vendored tarball. Results upload as
+artifacts per OS.
+
 ## Status / honesty
 
 This repo is measurement-first. Every table cell is backed by a JSON artifact produced by the
