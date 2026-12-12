@@ -74,7 +74,9 @@ command, and every guest must be *actually executing* (not just "booted") before
    - Guest floods the console with a fixed byte count; measure **bytes/s** and **KVM exits per
      byte** (via VMM counters where exposed). This isolates the device-model hot path.
 
-6. **Disk IO** (`disk_io`)
+6. **Disk IO** (`disk_io`) — *implemented; needs a rootfs guest with devtmpfs to enumerate `/dev/vda`.*
+   The minimal initramfs mounts no devtmpfs, so `/dev/vda` is absent and the disk mode reports `-`
+   (no device) rather than a fake number. Running it against a real disk rootfs is the next step.
    - Guest reads a fixed payload from a virtio-blk device; report **MiB/s** for sequential read
      at queue depth 1 and (where supported) depth 8.
 
