@@ -1,0 +1,79 @@
+# Per-VMM microVM direct-boot configuration
+
+All VMMs boot the **same** guest: `-kernel bzImage -initrd initramfs.gz -append "console=ttyS0 panic=-1"`,
+512 MiB, N vCPUs, same virtual CPU where controllable. Below is the exact command/config for each,
+so adapters stay in lock-step with the guests.
+
+## qemu 10.2 (`-M microvm`)
+
+```
+qemu-system-x86_64 -M microvm,accel=kvm -cpu Skylake-Client \
+  -m 512 -smp N -kernel K -initrd I -append "console=ttyS0 panic=-1" \
+  -serial file:LOG -display none -monitor none -no-reboot
+```
+
+## easy-hypervisor (`ehyp`)
+
+`machine.toml`:
+```
+machine = "microvm"
+memory_mib = 512
+vcpus = N
+work_dir = "WD"
+serial_log = "LOG"
+kernel = "K"
+initrd = "I"
+cmdline = "console=ttyS0 panic=-1"
+acpi = true
+mptable = true
+pit = true
+irqchip = "kernel"
+smp = true
+```
+`ehyp run --config machine.toml`
+
+## firecracker 1.18
+
+JSON config (`--config-file`):
+```json
+{
+  "boot-source": {"kernel_image_path": "K", "initrd_path": "I", "boot_args": "console=ttyS0 panic=-1"},
+  "drives": [],
+  "machine-config": {"vcpu_count": N, "mem_size_mib": 512, "smt": false},
+  "cpu-config": "<a C3/Skylake template json>"
+}
+```
+Direct kernel boot only; **Linux only** (no FreeBSD/NetBSD direct-boot support). Emits serial to
+stdout or a fifo.
+
+## cloud-hypervisor v55
+
+```
+cloud-hypervisor --kernel K --initrd I \
+  --cmdline "console=ttyS0 panic=-1" \
+  --cpus boot=N --memory size=512M \
+  --serial file=LOG --console off
+```
+Linux + (experimental) FreeBSD microvm kernels; **no NetBSD** direct boot.
+
+## openvmm 0.6 (Linux direct boot)
+
+```
+openvmm --processors N --memory 512M \
+  --kernel K --initrd I --cmdline "console=ttyS0 panic=-1" \
+  --com1 file=LOG
+```
+**Linux direct boot only** (no BSD). Note: by default openvmm runs the VM in a child process
+(leader + `openvmm-vm`); measure the process GROUP.
+
+## N/A matrix
+
+| | Linux | FreeBSD-microvm | NetBSD-microvm |
+|---|---|---|---|
+| qemu | ✅ | ✅ | ✅ |
+| easy-hypervisor | ✅ | ✅ | ✅ |
+| firecracker | ✅ | ❌ | ❌ |
+| cloud-hypervisor | ✅ | ⚠️ (best-effort) | ❌ |
+| openvmm | ✅ | ❌ | ❌ |
+
+Unsupported cells are reported `N/A` by the runner with the reason, never fabricated.
