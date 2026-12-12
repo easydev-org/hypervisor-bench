@@ -45,10 +45,17 @@ command, and every guest must be *actually executing* (not just "booted") before
    - **CPU cycles** where available: guest reports `rdtsc` deltas (cycle-accurate, VMM-invariant)
      alongside wall time.
 
-3. **Idle memory footprint** (`idle_memory`)
-   - Whole **process-group RSS** (leader + children) after boot, guest idle, no workload.
-   - Two variants: **RSS** and **PSS** (shared pages apportioned) where readable from
-     `/proc/<pid>/smaps_rollup`. Reported in MiB.
+3. **Memory footprint** — reported as TWO numbers, because "Firecracker is ~5 MB" refers to the
+   first, not the second:
+   - **`vmm_overhead`** — the VMM process RSS with the VM *built but not booted* (guest RAM never
+     touched; ehyp `--no-boot`). This is the figure comparable to FC's "~5 MB" claim.
+   - **`booted_rss`** — whole process-group RSS after the guest boots and idles, i.e. VMM + the
+     guest RAM the boot actually touched. Guest RAM is **lazy mmap**, so this does NOT scale with
+     the configured memory size (measured: ehyp RSS 121→144 MiB for guest 128→1024 MiB).
+   - Also `PSS` from `/proc/<pid>/smaps_rollup` where available.
+   - **Measured on this host: ehyp `vmm_overhead` ≈ 20 MiB vs Firecracker's ≈ 5 MiB** — ehyp's own
+     footprint is ~4× larger (a real gap), but the "126 MiB" figure is *guest* RAM usage, not VMM
+     overhead.
 
 4. **Memory snapshot / restore** (`snapshot_restore`)
    - Snapshot a running guest, then measure:

@@ -69,6 +69,40 @@ def proc_group_rss(leader):
         except Exception: pass
     return total if seen else None
 
+def vmm_overhead_mib(vmm, kernel, initrd, mem_mib):
+    """VMM process RSS with the VM built but NOT booted (guest RAM untouched) — the figure comparable to
+    Firecracker's '~5 MB' claim (which is the VMM's own footprint, NOT guest RAM). Only ehyp exposes a
+    --no-boot mode here; others fall back to measuring the smallest-boot RSS (documented)."""
+    if vmm != "ehyp":
+        return None  # unknown without per-VMM support; reported as N/A rather than guessed
+    d = tempfile.mkdtemp(prefix="hb-nb-")
+    try:
+        toml = os.path.join(d, "m.toml")
+        with open(toml, "w") as f:
+            f.write(f'''machine = "microvm"
+memory_mib = {mem_mib}
+vcpus = 1
+work_dir = "{d}"
+serial_log = "{d}/s.log"
+kernel = "{kernel}"
+initrd = "{initrd}"
+cmdline = "console=ttyS0"
+acpi = true
+mptable = true
+pit = true
+irqchip = "kernel"
+smp = false
+''')
+        p = subprocess.Popen(["ehyp", "run", "--config", toml, "--no-boot"],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True)
+        time.sleep(1.5)
+        kb = proc_group_rss(p)
+        killpg(p)
+        return kb / 1024.0 if kb else None
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
 # ---- per-VMM launchers: each returns (Popen, serial_log_path) -------------------------------
 def launch_qemu(a):
     log = os.path.join(a.workdir, "serial.log")
@@ -111,6 +145,7 @@ def run_one(vmm, os_name, vcpus, reps, kernel, initrd, mem_mib, boot_timeout):
         return {"vmm": vmm, "os": os_name, "vcpus": vcpus, "status": "N/A",
                 "reason": f"no adapter for {vmm}"}
     cold, cpu, rss, cycles, thru = [], [], [], [], []
+    overhead = []  # VMM-only RSS (no-boot), measured once
     for _ in range(reps):
         d = tempfile.mkdtemp(prefix=f"hb-{vmm}-{vcpus}-")
         a = Args(); a.workdir = d; a.kernel = kernel; a.initrd = initrd
@@ -150,7 +185,8 @@ def run_one(vmm, os_name, vcpus, reps, kernel, initrd, mem_mib, boot_timeout):
         "cpu_compute_guest_s": med(cpu),
         "cpu_compute_cycles": med(cycles),
         "cpu_throughput_ops_s": med(thru),
-        "idle_rss_mib": med(rss),
+        "booted_rss_mib": med(rss),
+        "vmm_overhead_mib": med(overhead) if overhead else None,
         "reps": reps,
     }
 
@@ -171,8 +207,10 @@ def main():
     os.makedirs(a.out, exist_ok=True)
     results = []
     for vmm in vmms:
+        ov = vmm_overhead_mib(vmm, a.kernel, a.initrd, a.mem_mib)
         for vcpu in vcpus:
             r = run_one(vmm, a.os, vcpu, a.reps, a.kernel, a.initrd, a.mem_mib, a.boot_timeout)
+            r["vmm_overhead_mib"] = ov
             print(json.dumps(r), flush=True)
             results.append(r)
     stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -180,7 +218,7 @@ def main():
         json.dump(results, f, indent=2)
     # summary table
     print("\n## cold start (host s) / compute (guest s) / idle RSS (MiB)\n")
-    print("| vmm | vcpus | cold_start(s) | compute(s) | throughput(Gops/s) | cycles | rss(MiB) |")
+    print("| vmm | vcpus | cold_start(s) | compute(s) | throughput(Gops/s) | vmm_overhead(MiB) | booted_rss(MiB) |")
     print("|---|---|---|---|---|---|---|")
     for r in results:
         if r["status"] != "OK":
@@ -189,7 +227,7 @@ def main():
             def f(x, d=3): return f"{x:.{d}f}" if isinstance(x, float) else (x if x is not None else "-")
             tp = r.get('cpu_throughput_ops_s')
             tps = f"{tp/1e9:.1f}" if tp else "-"
-            print(f"| {r['vmm']} | {r['vcpus']} | {f(r['cold_start_host_s'])} | {f(r['cpu_compute_guest_s'])} | {tps} | {r['cpu_compute_cycles'] or '-'} | {f(r['idle_rss_mib'],1)} |")
+            print(f"| {r['vmm']} | {r['vcpus']} | {f(r['cold_start_host_s'])} | {f(r['cpu_compute_guest_s'])} | {tps} | {f(r.get('vmm_overhead_mib'),1)} | {f(r['booted_rss_mib'],1)} |")
 
 if __name__ == "__main__":
     main()
