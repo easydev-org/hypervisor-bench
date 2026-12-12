@@ -63,8 +63,10 @@ openvmm --processors N --memory 512M \
   --kernel K --initrd I --cmdline "console=ttyS0 panic=-1" \
   --com1 file=LOG
 ```
-**Linux direct boot only** (no BSD). Note: by default openvmm runs the VM in a child process
-(leader + `openvmm-vm`); measure the process GROUP.
+**Linux direct boot only** (no BSD). Note: run with `--single-process` and **keep stdin open** — the
+REPL "controller" reads stdin and STOPS the VM ("controller RPC channel closed") on EOF. The adapter
+holds stdin open with a pipe until teardown. No prebuilt binary is published (only a source tarball),
+so it must be built; the debug build's RSS is larger than the others.
 
 ## N/A matrix
 
