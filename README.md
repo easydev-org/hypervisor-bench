@@ -123,6 +123,12 @@ machines (no cross-runner CPU/RAM/kernel variance). `scripts/install-vmms.sh` fe
 takes ehyp from `EHYP_BIN`/`EHYP_URL`, and builds OpenVMM from its vendored tarball. Results upload as
 artifacts per OS.
 
+## Optimization findings
+
+See [`docs/optimization-findings.md`](docs/optimization-findings.md) for the benchmark-driven perf work:
+the serial-sink fix (59× fewer write syscalls), the memory-metric correction that showed ehyp is at
+Firecracker's footprint, and the honest remaining gaps (disk ROOTFS, BSD microvm kernels).
+
 ## Status / honesty
 
 This repo is measurement-first. Every table cell is backed by a JSON artifact produced by the
