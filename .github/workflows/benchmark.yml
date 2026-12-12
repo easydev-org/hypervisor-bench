@@ -1,10 +1,11 @@
 name: benchmark
-# All five VMMs run SEQUENTIALLY inside ONE self-hosted runner job, so a single row of the comparison
-# is never split across machines (no cross-runner CPU/RAM/kernel variance). The matrix dimension is
-# OS only; every OS keeps the 5 VMMs in the same job on the same host.
+# All five VMMs run SEQUENTIALLY inside ONE self-hosted runner job, so a single comparison row is
+# never split across machines (no cross-runner CPU/RAM/kernel variance). The matrix dimension is OS
+# only; each OS keeps the 5 VMMs in the same job/host.
 #
-# Requires a self-hosted runner with /dev/kvm (GitHub-hosted runners have no nested KVM). Label it
-# `kvm` (or override runs-on). Everything the job installs goes under /opt/vmm; guests under /tmp/hb.
+# Requires a self-hosted runner with /dev/kvm (GitHub-hosted runners have no nested KVM), labelled
+# `kvm`. Binary locations are overridable via repo variables EHYP_BIN / FC_BIN / CH_BIN /
+# OPENVMM_BIN / QEMU_BIN so CI reuses an already-provisioned host instead of re-downloading everything.
 on:
   push:
     branches: [main]
@@ -16,48 +17,68 @@ on:
       reps:
         description: "repetitions per cell"
         default: "3"
+      vmms:
+        description: "comma-separated VMMs"
+        default: "qemu,ehyp,firecracker,cloud-hypervisor,openvmm"
 
 jobs:
   bench:
     runs-on: [self-hosted, linux, kvm]
     timeout-minutes: 120
+    env:
+      EHYP_BIN: ${{ vars.EHYP_BIN }}
+      FC_BIN: ${{ vars.FC_BIN }}
+      CH_BIN: ${{ vars.CH_BIN }}
+      OPENVMM_BIN: ${{ vars.OPENVMM_BIN }}
+      QEMU_BIN: ${{ vars.QEMU_BIN }}
     strategy:
       fail-fast: false
       matrix:
-        os: [linux]          # freebsd/netbsd added once their microvm kernels are provisioned
+        os: [linux]          # freebsd/netbsd rows added once their microvm kernels are provisioned
     steps:
       - uses: actions/checkout@v4
 
-      - name: Verify KVM
+      - name: Verify KVM + host
         run: |
           test -c /dev/kvm || { echo "::error::no /dev/kvm on this runner"; exit 1; }
           ls -l /dev/kvm; nproc; free -m | head -2
+          uname -a
 
-      - name: Install guests + VMMs (same host, one job)
-        env:
-          EHYP_BIN: ${{ vars.EHYP_BIN }}
-          EHYP_URL: ${{ vars.EHYP_URL }}
+      - name: Ensure prerequisites (tolerant: runner may already be provisioned)
         run: |
-          sudo apt-get update -y
-          sudo apt-get install -y qemu-system-x86 qemu-system-common busybox-static cpio gzip curl
-          bash scripts/install-vmms.sh
-          echo "/opt/vmm" >> "$GITHUB_PATH"
+          SUDO=""; [ "$(id -u)" != 0 ] && SUDO="sudo"
+          $SUDO apt-get update -y || true
+          for p in qemu-system-x86 busybox-static cpio gzip curl; do
+            command -v "${p%%-*}" >/dev/null 2>&1 || $SUDO apt-get install -y "$p" || true
+          done
+          # Install any missing VMMs (no-op when already present / EHYP_BIN set).
+          bash scripts/install-vmms.sh || true
+          echo "--- resolved binaries ---"
+          for b in qemu-system-x86_64 ehyp firecracker cloud-hypervisor openvmm; do
+            p=$(command -v "$b" 2>/dev/null || echo MISSING); echo "  $b: $p"
+          done
 
-      - name: Build Linux benchmark guest
+      - name: Build Linux benchmark guest (bzImage + busybox initramfs)
         run: |
-          sudo rustup target add x86_64-unknown-linux-musl || true
-          rustc -O --edition 2021 --target x86_64-unknown-linux-musl \
-                -C target-feature=+crt-static guests/linux/bench.rs -o /tmp/bench
-          bash guests/linux/build.sh /tmp/bench
+          # rustc for the guest init (musl static). The runner may already have rustup.
+          if ! command -v rustc >/dev/null; then echo "::warning::rustc missing; assuming /opt/vmm-linux.cpio.gz exists"; fi
+          if command -v rustc >/dev/null; then
+            rustc -O --edition 2021 --target x86_64-unknown-linux-musl \
+                  -C target-feature=+crt-static guests/linux/bench.rs -o /tmp/bench 2>/dev/null || \
+            rustc -O --edition 2021 guests/linux/bench.rs -o /tmp/bench
+            bash guests/linux/build.sh /tmp/bench
+          fi
+          test -f "${INITRD:-/opt/vmm-linux.cpio.gz}" || { echo "::error::no initramfs"; exit 1; }
+          ls -la /opt/vmm-linux.cpio.gz
 
       - name: Run 5-VMM comparison (sequential, same runner)
         run: |
           python3 runner/hb.py \
-            --vmm qemu,ehyp,firecracker,cloud-hypervisor,openvmm \
+            --vmm "${{ github.event.inputs.vmms || 'qemu,ehyp,firecracker,cloud-hypervisor,openvmm' }}" \
             --os "${{ matrix.os }}" \
             --vcpus "${{ github.event.inputs.vcpus || '1,2,4,8' }}" \
             --reps "${{ github.event.inputs.reps || '3' }}" \
-            --out results/${{ matrix.os }}
+            --out results/${{ matrix.os }} | tee results/run-${{ matrix.os }}.txt
 
       - name: Upload results
         if: always()
