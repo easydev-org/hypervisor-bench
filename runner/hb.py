@@ -51,6 +51,29 @@ def rss_kb(pid):
     except Exception: pass
     return None
 
+def smaps_split(pid, mem_mib):
+    """Return (total_rss_kb, guest_ram_rss_kb). Guest RAM is the large anonymous mapping whose VIRTUAL
+    size is close to the configured guest size; everything else is the VMM's own footprint. This works
+    for every VMM uniformly (no per-VMM '--no-boot' needed) and isolates VMM overhead from guest RAM."""
+    guest_bytes = mem_mib * 1024 * 1024
+    total = 0; guest = 0
+    try:
+        cur_sz = 0; cur_is_anon = False
+        for line in open(f"/proc/{pid}/smaps"):
+            if "-" in line and line[0] in "0123456789abcdefABCDEF":
+                a, b = line.split()[0].split("-")
+                cur_sz = int(b, 16) - int(a, 16)
+                parts = line.split()
+                cur_is_anon = not (len(parts) >= 6 and parts[-1].startswith("/"))
+            elif line.startswith("Rss:"):
+                r = int(line.split()[1]); total += r
+                # guest RAM = big anon mapping within [0.75x, 1.25x] of configured guest bytes
+                if cur_is_anon and 0.75 * guest_bytes <= cur_sz <= 1.25 * guest_bytes:
+                    guest += r
+    except Exception:
+        return None, None
+    return total, guest
+
 def proc_group_rss(leader):
     """Sum VmRSS over the process group (leader + descendants), like `ps -o rss` on the pgid."""
     total = 0; seen = False
@@ -70,11 +93,18 @@ def proc_group_rss(leader):
     return total if seen else None
 
 def vmm_overhead_mib(vmm, kernel, initrd, mem_mib):
-    """VMM process RSS with the VM built but NOT booted (guest RAM untouched) — the figure comparable to
-    Firecracker's '~5 MB' claim (which is the VMM's own footprint, NOT guest RAM). Only ehyp exposes a
-    --no-boot mode here; others fall back to measuring the smallest-boot RSS (documented)."""
-    if vmm != "ehyp":
-        return None  # unknown without per-VMM support; reported as N/A rather than guessed
+    """VMM process footprint with the guest RAM mapping EXCLUDED. Measured three ways so the number is
+    comparable to Firecracker's '~5 MB' (VMM-only, not guest RAM):
+      - ehyp: `--no-boot` (VM built, vCPU not run) then subtract the guest-RAM mapping.
+      - firecracker: configure boot-source+machine-config via API, do NOT InstanceStart, subtract guest RAM.
+      - cloud-hypervisor: no pre-boot mode; return None (reported N/A, never guessed)."""
+    if vmm == "ehyp":
+        return _overhead_ehyp(kernel, initrd, mem_mib)
+    if vmm == "firecracker":
+        return _overhead_firecracker(kernel, initrd, mem_mib)
+    return None  # cloud-hypervisor/qemu: no clean pre-boot mode; N/A rather than guessed
+
+def _overhead_ehyp(kernel, initrd, mem_mib):
     d = tempfile.mkdtemp(prefix="hb-nb-")
     try:
         toml = os.path.join(d, "m.toml")
@@ -97,9 +127,34 @@ smp = false
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL, start_new_session=True)
         time.sleep(1.5)
-        kb = proc_group_rss(p)
+        total, guest = smaps_split(p.pid, mem_mib)
         killpg(p)
-        return kb / 1024.0 if kb else None
+        return (total - guest) / 1024.0 if total is not None else None
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+def _overhead_firecracker(kernel, initrd, mem_mib):
+    import shutil as _sh
+    fc = os.environ.get("FC_BIN", "/opt/vmm3/release-v1.18.0-x86_64/firecracker-v1.18.0-x86_64")
+    if not os.path.exists(fc): return None
+    d = tempfile.mkdtemp(prefix="hb-fcnb-")
+    sock = os.path.join(d, "fc.sock")
+    try:
+        p = subprocess.Popen([fc, "--api-sock", sock], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+        time.sleep(0.8)
+        def put(path, body):
+            subprocess.run(["curl", "-s", "--unix-socket", sock, "-X", "PUT",
+                            f"http://localhost/{path}", "-H", "Content-Type: application/json",
+                            "-d", body], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        put("boot-source", json.dumps({"kernel_image_path": kernel, "initrd_path": initrd,
+                                       "boot_args": "console=ttyS0"}))
+        put("machine-config", json.dumps({"vcpu_count": 1, "mem_size_mib": mem_mib, "smt": False}))
+        time.sleep(0.6)
+        total, guest = smaps_split(p.pid, mem_mib)
+        killpg(p)
+        return (total - guest) / 1024.0 if total is not None else None
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
@@ -135,7 +190,36 @@ smp = true
     return subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL, start_new_session=True), log
 
-LAUNCHERS = {"qemu": launch_qemu, "ehyp": launch_ehyp}
+def launch_firecracker(a):
+    fc = os.environ.get("FC_BIN", "/opt/vmm3/release-v1.18.0-x86_64/firecracker-v1.18.0-x86_64")
+    log = os.path.join(a.workdir, "serial.log")
+    cfg = os.path.join(a.workdir, "cfg.json")
+    with open(cfg, "w") as f:
+        json.dump({
+            "boot-source": {"kernel_image_path": a.kernel, "initrd_path": a.initrd,
+                            "boot_args": "console=ttyS0 panic=-1"},
+            "drives": [],
+            "machine-config": {"vcpu_count": a.vcpus, "mem_size_mib": a.mem_mib, "smt": False},
+        }, f)
+    cmd = [fc, "--api-sock", os.path.join(a.workdir, "fc.sock"),
+           "--config-file", cfg, "--no-api"]
+    f = open(log, "wb")
+    p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT,
+                         start_new_session=True)
+    p._logf = f
+    return p, log
+
+def launch_cloud_hypervisor(a):
+    ch = os.environ.get("CH_BIN", "/opt/vmm3/ch")
+    log = os.path.join(a.workdir, "serial.log")
+    cmd = [ch, "--kernel", a.kernel, "--initramfs", a.initrd,
+           "--cmdline", "console=ttyS0 panic=-1", "--cpus", f"boot={a.vcpus}",
+           "--memory", f"size={a.mem_mib}M", "--serial", "file=" + log, "--console", "off"]
+    return subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, start_new_session=True), log
+
+LAUNCHERS = {"qemu": launch_qemu, "ehyp": launch_ehyp,
+             "firecracker": launch_firecracker, "cloud-hypervisor": launch_cloud_hypervisor}
 
 class Args: pass
 
@@ -145,7 +229,8 @@ def run_one(vmm, os_name, vcpus, reps, kernel, initrd, mem_mib, boot_timeout):
         return {"vmm": vmm, "os": os_name, "vcpus": vcpus, "status": "N/A",
                 "reason": f"no adapter for {vmm}"}
     cold, cpu, rss, cycles, thru = [], [], [], [], []
-    overhead = []  # VMM-only RSS (no-boot), measured once
+    base = []  # VMM footprint = RSS minus guest-RAM mapping, measured on the booted run too
+    overhead = []  # VMM-only RSS (pre-boot), measured once by the caller
     for _ in range(reps):
         d = tempfile.mkdtemp(prefix=f"hb-{vmm}-{vcpus}-")
         a = Args(); a.workdir = d; a.kernel = kernel; a.initrd = initrd
@@ -165,6 +250,9 @@ def run_one(vmm, os_name, vcpus, reps, kernel, initrd, mem_mib, boot_timeout):
                 return {"vmm": vmm, "os": os_name, "vcpus": vcpus, "status": "FAIL",
                         "reason": "no CPUALL"}
             rss_v = proc_group_rss(proc)
+            tot, gst = smaps_split(proc.pid, mem_mib)
+            if tot is not None and gst is not None:
+                base.append((tot - gst) / 1024.0)
             m = re.search(rb"CPUALL ncpu=(\d+) elapsed_us=(\d+) cycles=(\d+)", read_log(log))
             gi_cpuall = guest_clock(log, "CPUALL")
             if m and gi_ready is not None and gi_cpuall is not None:
@@ -186,6 +274,7 @@ def run_one(vmm, os_name, vcpus, reps, kernel, initrd, mem_mib, boot_timeout):
         "cpu_compute_cycles": med(cycles),
         "cpu_throughput_ops_s": med(thru),
         "booted_rss_mib": med(rss),
+        "booted_vmm_base_mib": med(base),
         "vmm_overhead_mib": med(overhead) if overhead else None,
         "reps": reps,
     }
@@ -218,8 +307,8 @@ def main():
         json.dump(results, f, indent=2)
     # summary table
     print("\n## cold start (host s) / compute (guest s) / idle RSS (MiB)\n")
-    print("| vmm | vcpus | cold_start(s) | compute(s) | throughput(Gops/s) | vmm_overhead(MiB) | booted_rss(MiB) |")
-    print("|---|---|---|---|---|---|---|")
+    print("| vmm | vcpus | cold_start(s) | compute(s) | throughput(Gops/s) | vmm_base(MiB) | preboot_overhead(MiB) | booted_rss(MiB) |")
+    print("|---|---|---|---|---|---|---|---|")
     for r in results:
         if r["status"] != "OK":
             print(f"| {r['vmm']} | {r['vcpus']} | {r['status']} ({r.get('reason','')}) | | | |")
@@ -227,7 +316,7 @@ def main():
             def f(x, d=3): return f"{x:.{d}f}" if isinstance(x, float) else (x if x is not None else "-")
             tp = r.get('cpu_throughput_ops_s')
             tps = f"{tp/1e9:.1f}" if tp else "-"
-            print(f"| {r['vmm']} | {r['vcpus']} | {f(r['cold_start_host_s'])} | {f(r['cpu_compute_guest_s'])} | {tps} | {f(r.get('vmm_overhead_mib'),1)} | {f(r['booted_rss_mib'],1)} |")
+            print(f"| {r['vmm']} | {r['vcpus']} | {f(r['cold_start_host_s'])} | {f(r['cpu_compute_guest_s'])} | {tps} | {f(r.get('booted_vmm_base_mib'),1)} | {f(r.get('vmm_overhead_mib'),1)} | {f(r['booted_rss_mib'],1)} |")
 
 if __name__ == "__main__":
     main()

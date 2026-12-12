@@ -53,9 +53,12 @@ command, and every guest must be *actually executing* (not just "booted") before
      guest RAM the boot actually touched. Guest RAM is **lazy mmap**, so this does NOT scale with
      the configured memory size (measured: ehyp RSS 121→144 MiB for guest 128→1024 MiB).
    - Also `PSS` from `/proc/<pid>/smaps_rollup` where available.
-   - **Measured on this host: ehyp `vmm_overhead` ≈ 20 MiB vs Firecracker's ≈ 5 MiB** — ehyp's own
-     footprint is ~4× larger (a real gap), but the "126 MiB" figure is *guest* RAM usage, not VMM
-     overhead.
+   - **Measured on this host (`booted_vmm_base` = process RSS minus the guest-RAM mapping; the same
+     method for every VMM): ehyp 4.4 MiB, Firecracker 4.7 MiB, cloud-hypervisor 7.8 MiB, qemu 49.6
+     MiB.** So ehyp is *already* at Firecracker's memory level. Earlier "20 vs 5 MiB" numbers were a
+     measurement artifact: ehyp *eagerly* copies the kernel+initrd into guest RAM when the VM is built,
+     while Firecracker *defers* that copy to `InstanceStart`. Counting that boxed guest payload as "VMM
+     overhead" inflated ehyp. Excluding the guest-RAM mapping makes the comparison apples-to-apples.
 
 4. **Memory snapshot / restore** (`snapshot_restore`)
    - Snapshot a running guest, then measure:
