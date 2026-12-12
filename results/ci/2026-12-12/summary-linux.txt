@@ -1,0 +1,45 @@
+{"vmm": "qemu", "os": "linux", "vcpus": 1, "status": "OK", "cold_start_host_s": 1.7745155468583107, "cold_start_guest_s": 1.548156, "cpu_compute_guest_s": 0.15958399999999995, "cpu_compute_cycles": 366046614, "cpu_throughput_ops_s": 376116596.1448049, "booted_rss_mib": 173.46484375, "booted_vmm_base_mib": 49.47265625, "vmm_overhead_mib": null, "reps": 5}
+{"vmm": "qemu", "os": "linux", "vcpus": 2, "status": "OK", "cold_start_host_s": 1.7032405007630587, "cold_start_guest_s": 1.47413, "cpu_compute_guest_s": 0.16029300000000002, "cpu_compute_cycles": 367677684, "cpu_throughput_ops_s": 748895379.3155097, "booted_rss_mib": 173.4140625, "booted_vmm_base_mib": 49.453125, "vmm_overhead_mib": null, "reps": 5}
+{"vmm": "qemu", "os": "linux", "vcpus": 4, "status": "OK", "cold_start_host_s": 1.7038631774485111, "cold_start_guest_s": 1.464587, "cpu_compute_guest_s": 0.16098299999999988, "cpu_compute_cycles": 369167434, "cpu_throughput_ops_s": 1491748764.6455543, "booted_rss_mib": 175.78515625, "booted_vmm_base_mib": 49.71875, "vmm_overhead_mib": null, "reps": 5}
+{"vmm": "qemu", "os": "linux", "vcpus": 8, "status": "OK", "cold_start_host_s": 1.702179567888379, "cold_start_guest_s": 1.465732, "cpu_compute_guest_s": 0.175249, "cpu_compute_cycles": 401973880, "cpu_throughput_ops_s": 2739991894.190646, "booted_rss_mib": 180.05078125, "booted_vmm_base_mib": 50.05078125, "vmm_overhead_mib": null, "reps": 5}
+{"vmm": "ehyp", "os": "linux", "vcpus": 1, "status": "OK", "cold_start_host_s": 0.5206799898296595, "cold_start_guest_s": 0.335396, "cpu_compute_guest_s": 0.15887099999999998, "cpu_compute_cycles": 364374086, "cpu_throughput_ops_s": 377843270.6113504, "booted_rss_mib": 126.421875, "booted_vmm_base_mib": 4.421875, "vmm_overhead_mib": 4.1640625, "reps": 5}
+{"vmm": "ehyp", "os": "linux", "vcpus": 2, "status": "OK", "cold_start_host_s": 0.47451498731970787, "cold_start_guest_s": 0.283273, "cpu_compute_guest_s": 0.15974, "cpu_compute_cycles": 366405956, "cpu_throughput_ops_s": 751498299.7350969, "booted_rss_mib": 126.45703125, "booted_vmm_base_mib": 4.45703125, "vmm_overhead_mib": 4.1640625, "reps": 5}
+{"vmm": "ehyp", "os": "linux", "vcpus": 4, "status": "OK", "cold_start_host_s": 0.48640442825853825, "cold_start_guest_s": 0.260437, "cpu_compute_guest_s": 0.15980899999999998, "cpu_compute_cycles": 366537114, "cpu_throughput_ops_s": 1502450872.9865594, "booted_rss_mib": 128.5390625, "booted_vmm_base_mib": 4.5078125, "vmm_overhead_mib": 4.1640625, "reps": 5}
+{"vmm": "ehyp", "os": "linux", "vcpus": 8, "status": "OK", "cold_start_host_s": 0.5683319624513388, "cold_start_guest_s": 0.278237, "cpu_compute_guest_s": 0.16193200000000002, "cpu_compute_cycles": 371438704, "cpu_throughput_ops_s": 2965250965.2509656, "booted_rss_mib": 132.6015625, "booted_vmm_base_mib": 4.6015625, "vmm_overhead_mib": 4.1640625, "reps": 5}
+{"vmm": "firecracker", "os": "linux", "vcpus": 1, "status": "OK", "cold_start_host_s": 0.5070589333772659, "cold_start_guest_s": 0.319925, "cpu_compute_guest_s": 0.158883, "cpu_compute_cycles": 364452746, "cpu_throughput_ops_s": 377762387.4582887, "booted_rss_mib": 126.73828125, "booted_vmm_base_mib": 4.73828125, "vmm_overhead_mib": 2.0, "reps": 5}
+{"vmm": "firecracker", "os": "linux", "vcpus": 2, "status": "OK", "cold_start_host_s": 0.47032347694039345, "cold_start_guest_s": 0.27712, "cpu_compute_guest_s": 0.158943, "cpu_compute_cycles": 364526302, "cpu_throughput_ops_s": 755372587.5287986, "booted_rss_mib": 128.66015625, "booted_vmm_base_mib": 4.66015625, "vmm_overhead_mib": 2.0, "reps": 5}
+{"vmm": "firecracker", "os": "linux", "vcpus": 4, "status": "OK", "cold_start_host_s": 0.4308682568371296, "cold_start_guest_s": 0.248008, "cpu_compute_guest_s": 0.162932, "cpu_compute_cycles": 373690652, "cpu_throughput_ops_s": 1473685503.2328975, "booted_rss_mib": 130.8046875, "booted_vmm_base_mib": 2.8046875, "vmm_overhead_mib": 2.0, "reps": 5}
+{"vmm": "firecracker", "os": "linux", "vcpus": 8, "status": "OK", "cold_start_host_s": 0.4380909278988838, "cold_start_guest_s": 0.255369, "cpu_compute_guest_s": 0.160817, "cpu_compute_cycles": 368917810, "cpu_throughput_ops_s": 2985520226.899537, "booted_rss_mib": 132.96875, "booted_vmm_base_mib": 4.8125, "vmm_overhead_mib": 2.0, "reps": 5}
+{"vmm": "cloud-hypervisor", "os": "linux", "vcpus": 1, "status": "OK", "cold_start_host_s": 0.5859697833657265, "cold_start_guest_s": 0.377496, "cpu_compute_guest_s": 0.16138499999999995, "cpu_compute_cycles": 370232050, "cpu_throughput_ops_s": 371864715.6164588, "booted_rss_mib": 131.73046875, "booted_vmm_base_mib": 7.93359375, "vmm_overhead_mib": null, "reps": 5}
+{"vmm": "cloud-hypervisor", "os": "linux", "vcpus": 2, "status": "OK", "cold_start_host_s": 0.5401875730603933, "cold_start_guest_s": 0.341928, "cpu_compute_guest_s": 0.17017200000000005, "cpu_compute_cycles": 390385864, "cpu_throughput_ops_s": 705334681.3062798, "booted_rss_mib": 133.7421875, "booted_vmm_base_mib": 7.8515625, "vmm_overhead_mib": null, "reps": 5}
+{"vmm": "cloud-hypervisor", "os": "linux", "vcpus": 4, "status": "OK", "cold_start_host_s": 0.49229731038212776, "cold_start_guest_s": 0.285661, "cpu_compute_guest_s": 0.17559999999999998, "cpu_compute_cycles": 402822590, "cpu_throughput_ops_s": 1367116296.0262485, "booted_rss_mib": 133.890625, "booted_vmm_base_mib": 7.890625, "vmm_overhead_mib": null, "reps": 5}
+{"vmm": "cloud-hypervisor", "os": "linux", "vcpus": 8, "status": "OK", "cold_start_host_s": 0.5036832727491856, "cold_start_guest_s": 0.301363, "cpu_compute_guest_s": 0.17587999999999998, "cpu_compute_cycles": 403472912, "cpu_throughput_ops_s": 2729816419.8457656, "booted_rss_mib": 136.015625, "booted_vmm_base_mib": 7.85546875, "vmm_overhead_mib": null, "reps": 5}
+{"vmm": "openvmm", "os": "linux", "vcpus": 1, "status": "N/A", "reason": "binary not installed: openvmm", "vmm_overhead_mib": null}
+{"vmm": "openvmm", "os": "linux", "vcpus": 2, "status": "N/A", "reason": "binary not installed: openvmm", "vmm_overhead_mib": null}
+{"vmm": "openvmm", "os": "linux", "vcpus": 4, "status": "N/A", "reason": "binary not installed: openvmm", "vmm_overhead_mib": null}
+{"vmm": "openvmm", "os": "linux", "vcpus": 8, "status": "N/A", "reason": "binary not installed: openvmm", "vmm_overhead_mib": null}
+
+## cold start (host s) / compute (guest s) / idle RSS (MiB)
+
+| vmm | vcpus | cold_host(s) | cold_guest(s) | compute(s) | throughput(Gops/s) | vmm_base(MiB) | booted_rss(MiB) |
+|---|---|---|---|---|---|---|---|
+| qemu | 1 | 1.775 | 1.548 | 0.160 | 0.4 | 49.5 | 173.5 |
+| qemu | 2 | 1.703 | 1.474 | 0.160 | 0.7 | 49.5 | 173.4 |
+| qemu | 4 | 1.704 | 1.465 | 0.161 | 1.5 | 49.7 | 175.8 |
+| qemu | 8 | 1.702 | 1.466 | 0.175 | 2.7 | 50.1 | 180.1 |
+| ehyp | 1 | 0.521 | 0.335 | 0.159 | 0.4 | 4.4 | 126.4 |
+| ehyp | 2 | 0.475 | 0.283 | 0.160 | 0.8 | 4.5 | 126.5 |
+| ehyp | 4 | 0.486 | 0.260 | 0.160 | 1.5 | 4.5 | 128.5 |
+| ehyp | 8 | 0.568 | 0.278 | 0.162 | 3.0 | 4.6 | 132.6 |
+| firecracker | 1 | 0.507 | 0.320 | 0.159 | 0.4 | 4.7 | 126.7 |
+| firecracker | 2 | 0.470 | 0.277 | 0.159 | 0.8 | 4.7 | 128.7 |
+| firecracker | 4 | 0.431 | 0.248 | 0.163 | 1.5 | 2.8 | 130.8 |
+| firecracker | 8 | 0.438 | 0.255 | 0.161 | 3.0 | 4.8 | 133.0 |
+| cloud-hypervisor | 1 | 0.586 | 0.377 | 0.161 | 0.4 | 7.9 | 131.7 |
+| cloud-hypervisor | 2 | 0.540 | 0.342 | 0.170 | 0.7 | 7.9 | 133.7 |
+| cloud-hypervisor | 4 | 0.492 | 0.286 | 0.176 | 1.4 | 7.9 | 133.9 |
+| cloud-hypervisor | 8 | 0.504 | 0.301 | 0.176 | 2.7 | 7.9 | 136.0 |
+| openvmm | 1 | N/A (binary not installed: openvmm) | | | |
+| openvmm | 2 | N/A (binary not installed: openvmm) | | | |
+| openvmm | 4 | N/A (binary not installed: openvmm) | | | |
+| openvmm | 8 | N/A (binary not installed: openvmm) | | | |

@@ -1,4 +1,10 @@
-results/
+# transient benchmark output (per-run). Committed records live under results/ci and results/example.
+results/*
+!results/ci/
+!results/ci/**
+!results/example/
+!results/example/**
 target/
 *.json
+!results/ci/**/*.json
 !docs/*.json
