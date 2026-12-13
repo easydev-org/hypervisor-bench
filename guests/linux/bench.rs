@@ -10,20 +10,6 @@
 // VMM-invariant rdtsc cycles.
 use std::io::{Read, Write};
 
-// Minimal mount(2) binding for the disk workload (mount devtmpfs to enumerate /dev/vda). x86_64
-// glibc/musl mount is: int mount(const char*, const char*, const char*, unsigned long, const void*).
-type libc_ulong = u64;
-extern "C" {
-    #[link_name = "mount"]
-    fn libc_mount(
-        source: *const u8,
-        target: *const u8,
-        fstype: *const u8,
-        flags: libc_ulong,
-        data: *const u8,
-    ) -> i32;
-}
-
 fn klog(m: &str) {
     if let Ok(mut f) = std::fs::OpenOptions::new().write(true).open("/dev/kmsg") {
         let _ = writeln!(f, "{}", m);
@@ -102,15 +88,6 @@ fn run_serial(bytes: u64) {
 
 // Disk IO: find the first virtio-blk block device and read it sequentially for `bytes`.
 fn run_disk(bytes: u64) {
-    // Mount devtmpfs so the virtio-blk device node (/dev/vda) exists. This initramfs has static
-    // device nodes only; devtmpfs is what enumerates the block device the kernel just probed.
-    // SAFETY: mount(2) with valid C strings 'devtmpfs'/'/dev', flags MS_NOSUID|MS_NOEXEC.
-    unsafe {
-        let fstype = b"devtmpfs\0";
-        let target = b"/dev\0";
-        let source = b"devtmpfs\0";
-        libc_mount(source.as_ptr(), target.as_ptr(), fstype.as_ptr(), 0x6 as libc_ulong, std::ptr::null());
-    }
     let mut dev = None;
     for name in ["/dev/vda", "/dev/vdb", "/dev/sda"] {
         if std::path::Path::new(name).exists() {
