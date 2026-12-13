@@ -1,0 +1,9 @@
+{"vmm": "qemu", "os": "netbsd", "vcpus": 1, "status": "OK", "kind": "distro", "cold_start_host_s": 1.9838752746582031, "cold_start_guest_s": null, "cpu_compute_guest_s": null, "cpu_compute_cycles": null, "cpu_throughput_ops_s": null, "booted_rss_mib": 230.3046875, "booted_vmm_base_mib": 38.3046875, "vmm_overhead_mib": null, "reps": 3}
+{"vmm": "ehyp", "os": "netbsd", "vcpus": 1, "status": "OK", "kind": "distro", "cold_start_host_s": 0.9101804606616497, "cold_start_guest_s": null, "cpu_compute_guest_s": null, "cpu_compute_cycles": null, "cpu_throughput_ops_s": null, "booted_rss_mib": 120.453125, "booted_vmm_base_mib": 4.453125, "vmm_overhead_mib": null, "reps": 3}
+
+## os=netbsd profile=netbsd kind=distro workload=cpu
+
+| vmm | vcpus | cold_host(s) | cold_guest(s) | booted_rss(MiB) | vmm_base(MiB) |
+|---|---|---|---|---|---|---|
+| qemu | 1 | 1.984 | - | 230.3 | 38.3 |
+| ehyp | 1 | 0.910 | - | 120.5 | 4.5 |

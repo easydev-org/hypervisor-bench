@@ -1,0 +1,9 @@
+{"vmm": "qemu", "os": "linux-distro", "vcpus": 1, "status": "OK", "kind": "distro", "cold_start_host_s": 4.032841395586729, "cold_start_guest_s": null, "cpu_compute_guest_s": null, "cpu_compute_cycles": null, "cpu_throughput_ops_s": null, "booted_rss_mib": 249.3671875, "booted_vmm_base_mib": 45.4375, "vmm_overhead_mib": null, "reps": 3}
+{"vmm": "ehyp", "os": "linux-distro", "vcpus": 1, "status": "OK", "kind": "distro", "cold_start_host_s": 4.06269002892077, "cold_start_guest_s": null, "cpu_compute_guest_s": null, "cpu_compute_cycles": null, "cpu_throughput_ops_s": null, "booted_rss_mib": 176.453125, "booted_vmm_base_mib": 4.453125, "vmm_overhead_mib": null, "reps": 3}
+
+## os=linux-distro profile=linux-distro kind=distro workload=cpu
+
+| vmm | vcpus | cold_host(s) | cold_guest(s) | booted_rss(MiB) | vmm_base(MiB) |
+|---|---|---|---|---|---|---|
+| qemu | 1 | 4.033 | - | 249.4 | 45.4 |
+| ehyp | 1 | 4.063 | - | 176.5 | 4.5 |

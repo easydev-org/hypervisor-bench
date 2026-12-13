@@ -1,0 +1,9 @@
+{"vmm": "qemu", "os": "freebsd", "vcpus": 1, "status": "OK", "kind": "distro", "cold_start_host_s": 1.1850885897874832, "cold_start_guest_s": null, "cpu_compute_guest_s": null, "cpu_compute_cycles": null, "cpu_throughput_ops_s": null, "booted_rss_mib": 907.37890625, "booted_vmm_base_mib": 46.98046875, "vmm_overhead_mib": null, "reps": 3}
+{"vmm": "ehyp", "os": "freebsd", "vcpus": 1, "status": "OK", "kind": "distro", "cold_start_host_s": 1.072401398792863, "cold_start_guest_s": null, "cpu_compute_guest_s": null, "cpu_compute_cycles": null, "cpu_throughput_ops_s": null, "booted_rss_mib": 860.44921875, "booted_vmm_base_mib": 4.44921875, "vmm_overhead_mib": null, "reps": 3}
+
+## os=freebsd profile=freebsd kind=distro workload=cpu
+
+| vmm | vcpus | cold_host(s) | cold_guest(s) | booted_rss(MiB) | vmm_base(MiB) |
+|---|---|---|---|---|---|---|
+| qemu | 1 | 1.185 | - | 907.4 | 47.0 |
+| ehyp | 1 | 1.072 | - | 860.4 | 4.4 |
