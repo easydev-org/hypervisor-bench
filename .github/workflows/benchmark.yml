@@ -87,3 +87,45 @@ jobs:
         with:
           name: results-${{ matrix.os }}
           path: results/**
+
+  # Real easyvm-microvm rootfs guests (Linux/NetBSD/FreeBSD), qemu vs ehyp, sequentially on the SAME
+  # runner. These need the distro kernels/rootfs under /opt/bsdkern (provisioned on this self-hosted
+  # host). Each OS boots to a system-ready marker; ehyp and qemu run back to back to avoid host variance.
+  bench-distro:
+    runs-on: [self-hosted, linux, kvm]
+    timeout-minutes: 60
+    env:
+      EHYP_BIN: ${{ vars.EHYP_BIN }}
+      QEMU_BIN: ${{ vars.QEMU_BIN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify KVM + distro assets
+        run: |
+          test -c /dev/kvm || { echo "::error::no /dev/kvm"; exit 1; }
+          for f in microvm-bzImage netbsd-MICROVM freebsd-kern.bin \
+                   debian.raw.zst netbsd.raw.zst freebsd.raw.zst; do
+            test -f "/opt/bsdkern/$f" || { echo "::error::missing /opt/bsdkern/$f"; exit 1; }
+          done
+      - name: Materialise pristine distro disks
+        run: |
+          # Decompress with --sparse or the 137 GiB logical image fills the disk.
+          for os in debian netbsd freebsd; do
+            zstd -d --sparse -f /opt/bsdkern/$os.raw.zst -o /opt/bsdkern/$os.raw
+          done
+      - name: Run distro comparison (Linux/NetBSD/FreeBSD × qemu,ehyp)
+        run: |
+          mkdir -p results
+          for os in linux-distro netbsd freebsd; do
+            echo "===== $os ====="
+            python3 runner/hb.py --vmm qemu,ehyp --os "$os" --vcpus 1 --reps 3 \
+              --mem-mib 1024 --boot-timeout 90 --fresh-disk \
+              --out "results/$os" | tee "results/$os-summary.txt"
+          done
+      - name: Upload distro results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: results-distro
+          path: |
+            results/*-summary.txt
+            results/**/*.json
