@@ -1,6 +1,6 @@
 # ehyp + real-rootfs distro guests: virtio-blk I/O completion not delivered (diagnosed)
 
-Status: **diagnosed, not yet fixed.** This is a real easy-hypervisor bug exposed by switching the
+Status: **FIXED** in easy-hypervisor `a22d52d` — see "The fix" at the bottom. Kept for the diagnosis trail. This is a real easy-hypervisor bug exposed by switching the
 benchmark from a custom initramfs to the real easyvm-microvm rootfs disks.
 
 ## Symptom (MEASURED)
@@ -88,3 +88,22 @@ Make the virtio-blk completion path wake the guest **directly and unconditionall
 
 Until fixed, the benchmark reports ehyp as FAIL (not N/A) on the real distro disks — the failure is
 real and reproducible, not silently skipped.
+
+---
+
+## The fix (shipped: easy-hypervisor `a22d52d`)
+
+`blk_irqfd`/`net_irqfd`/`gpu_irqfd` were registered via `KVM_IRQFD` but **never written** — dead code.
+Every virtio completion therefore went through `inject_irq` -> `KVM_IRQ_LINE`, which does not wake a
+vCPU parked in `KVM_RUN` (the very limitation machine_run.rs:296 documents). A guest that halted
+waiting for its root-fs read never got the completion IRQ, timed out, and re-issued the read forever.
+
+Change (`devices.rs`): in `inject_irq(gsi, level=true)`, the in-kernel path (`gsi<24`, non-split) now
+calls `raise_via_irqfd(gsi)` first — it writes the GSI's registered KVM_IRQFD, so KVM injects the
+interrupt AND kicks the parked vCPU, exactly like qemu. Falls back to `KVM_IRQ_LINE` when no irqfd is
+registered; the existing latch still dedups re-asserts.
+
+Result (1 vCPU, 1 GiB, reps=3):
+  NetBSD   ehyp 0.91 s (was: hang)   vs qemu 2.01 s  — ehyp faster
+  FreeBSD  ehyp 1.06 s (was: stall)  vs qemu 1.27 s  — ehyp faster
+  Linux    ehyp 40.6 s (was: hang)   vs qemu 4.10 s  — boots, but systemd slow (next perf target)
