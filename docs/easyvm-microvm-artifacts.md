@@ -17,8 +17,8 @@ pull:  TOKEN=$(curl -s "https://ghcr.io/token?scope=repository:easydev-org/easyv
 | OS | kernel tag | rootfs tag | rootfs fs | on-wire |
 |---|---|---|---|---|
 | Linux (Debian) | `microvm-bzImage` | `rootfs-debian-minimal-disk` | ext4 | 9.2 MB bzImage + 153 MB zst |
-| Linux (Alpine) | `microvm-bzImage` | `rootfs-alpine-minimal-disk` | ext4 | — |
-| Linux (Arch) | `microvm-bzImage` | `rootfs-arch-minimal-disk` | ext4 | — |
+| Linux (Alpine) | `microvm-bzImage` | `rootfs-alpine-minimal-disk` | ext4 | 11 MB zst |
+| Linux (Arch) | `microvm-bzImage` | `rootfs-arch-minimal-disk` | ext4 | 241 MB zst |
 | FreeBSD 15.1 | `freebsd-kern.bin` | `rootfs-freebsd-minimal-disk` | UFS2 | 16 MB + 195 MB zst |
 | NetBSD 11.1 | `netbsd-MICROVM` | `rootfs-netbsd-minimal-disk` | FFS (UFS2) | 9 MB + 61 MB zst |
 
