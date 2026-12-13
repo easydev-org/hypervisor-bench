@@ -19,7 +19,22 @@ Guests (**direct kernel boot**, no BIOS/UEFI):
 | **NetBSD** (microvm kernel) | 11.1 | qemu, CH, ehyp (FC/openvmm = Linux-only) |
 | *(optional)* **Unikraft / wasm3** | | best-effort |
 
-> Unsupported VMM×OS combos are **reported as N/A**, never silently skipped.
+### Measured OS support (real easyvm-microvm distro guests, 1 vCPU, boot to `login:`)
+
+| | Linux (microvm-bzImage+ext4) | NetBSD 11.1 (netbsd-MICROVM+FFS) | FreeBSD 15.1 (freebsd-kern.bin+UFS2) |
+|---|---|---|---|
+| qemu | ✅ 4.1 s | ✅ 2.3 s | ✅ 2.4 s |
+| ehyp | ❌ hangs at mount* | ❌ hangs at mount* | ⚠️ mounts, stalls at RSA keygen |
+| firecracker | ✅ (initramfs bench guest) | ❌ Linux-only | ❌ Linux-only |
+| cloud-hypervisor | ✅ (initramfs bench guest) | ❌ (not tested / Linux kernel expected) | ❌ |
+| openvmm | ✅ (initramfs bench guest) | ❌ Linux-direct-boot only | ❌ |
+
+\* ehyp boots these kernels when root is an **initramfs** (its own bench initramfs) but hangs when
+root must be mounted from **virtio-blk** — see `docs/ehyp-distro-virtio-blk-defect.md`. The microvm
+`acpi=on` layout is required for Linux/FreeBSD; NetBSD needs `acpi=off`. Exact cmdlines in
+`docs/easyvm-microvm-artifacts.md`.
+
+> Unsupported VMM×OS combos are **reported as N/A** (or FAIL with the reason), never silently skipped.
 
 ---
 
