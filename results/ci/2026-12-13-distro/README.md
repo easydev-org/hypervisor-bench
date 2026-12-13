@@ -1,30 +1,24 @@
-# Real distro microVM guests — qemu vs ehyp AFTER the virtio-blk IRQ fixes, 2026-12-13
+# Real distro microVM guests — qemu vs ehyp (post virtuio-IRQ-fix), 2026-12-13
 
-Canonical easyvm-microvm guests (docs/easyvm-microvm-artifacts.md), 1 vCPU, 1 GiB, reps=3,
-`--fresh-disk`. `cold_host` = spawn -> system-ready marker.
+Canonical easyvm-microvm guests (docs/easyvm-microvm-artifacts.md), 1 vCPU, 1 GiB, --fresh-disk.
+`cold_host` = spawn -> system-ready marker (login: / 'Mounting late filesystems'). ehyp over 4 runs.
 
-| guest | qemu cold_host | ehyp cold_host | ehyp result |
+| guest | qemu | ehyp runs | verdict |
 |---|---|---|---|
-| NetBSD 11.1 (FFS) | 2.01 s | **0.91 s** | ✅ `login:` |
-| FreeBSD 15.1 (UFS2) | 1.27 s | **1.04 s** | ✅ `Mounting late filesystems` (root rw) |
-| Linux Debian 13 (ext4) | 4.10 s | 7–41 s (cold-cache jitter) | ✅ `login:` but SLOW |
+| NetBSD 11.1 (FFS) | 2.01 s | 1.03, 0.91, 0.91, 0.91 | ✅ stable, **faster than qemu** |
+| FreeBSD 15.1 (UFS2) | 1.27 s | 1.25, 1.05, 1.13, 1.06 | ✅ stable, **faster than qemu** |
+| Linux Debian 13 (ext4) | 4.09 s | 6.8, 9.0, 41.8, 39.7 | ⚠️ boots, but 1.7–10x slow AND jittery |
 
-## Two-part fix (easy-hypervisor `a22d52d` + `09cd3f9`)
+## Virtio IRQ fix (easy-hypervisor a22d52d + 09cd3f9) — done
+Before: ehyp hung at mount on ALL three (completion IRQ never woke the HLT-parked vCPU).
+Now: all three boot. NetBSD/FreeBSD are faster than qemu.
 
-Before: ehyp hung at mount on ALL of these (guest enumerated virtio-blk, but the completion IRQ never
-woke the HLT-parked vCPU; the guest re-issued the same read forever).
+## Open: Linux systemd-phase jitter
+NetBSD/FreeBSD are stable; only Linux+systemd is slow/jittery. Diagnosis (docs/ehyp-linux-systemd-jitter.md):
+- kernel phase to `Run /sbin/init` is fine (~1.2 s vs qemu 0.53 s; occasional 32 s I/O outlier)
+- the gap is systemd (~7.5 s vs 3.5 s), and ehyp sits at **1.7% CPU** — the vCPU idles in KVM_RUN
+  waiting for timer wakeups that arrive late/lost. TSC freq identical to qemu; virtio path already fixed;
+  irqchip model and vCPU count do not explain it. Next: `perf kvm stat` and the LAPIC timer wakeup path.
 
-1. `a22d52d` — `inject_irq` level path prefers a registered KVM_IRQFD (which wakes a parked vCPU)
-   instead of KVM_IRQ_LINE (which does not). The irqfds were registered but never written — dead code.
-2. `09cd3f9` — the blk worker writes the GSI irqfd DIRECTLY at completion, from the worker thread, so
-   the wake does not depend on the run loop iterating (it can't, while the vCPU is parked waiting).
-
-Result: 4/4 consecutive Linux boots (was 2/4). NetBSD/FreeBSD stable and FASTER than qemu.
-
-## Remaining optimization: Linux systemd on ehyp is ~2–10x slower
-
-Linux boots to `login:` but takes 7–41 s vs qemu's 4 s (cold-cache first run slowest). This is now a
-PERFORMANCE gap (timer/interrupt frequency under systemd's many short waits), not a correctness one —
-the next thing to profile. NetBSD/FreeBSD are already faster than qemu.
-
-Validation: 192/192 unit tests; 7-OS sweep 6/7 CONNECTED + solaris login, all disks UNCHANGED_OK.
+Validation of the shipped fixes: 192/192 unit tests; 7-OS sweep 6/7 CONNECTED + solaris login, all disks
+UNCHANGED_OK.
