@@ -1,42 +1,34 @@
-# Why the 7-OS (pc/UEFI) sweep broke after the pod rebuild — root cause
+# 新 OVMF 为什么行/旧的不行 — 是缺 feature 吗？
 
-## TL;DR
-Not caused by any code change of this session. The rebuilt pod installed a **newer OVMF (2026.05,
-SMM-enabled)** than the one that worked before. ehyp's `pc` machine + this OVMF fault. The old OVMF on
-the PVC (`/disks/OVMF_CODE.fd`, no SMM) still boots ehyp fine. Fixing for the new OVMF means implementing
-q35's high-memory + SMRAM topology and correcting the memory map ehyp feeds OVMF.
+## 直接回答：是缺 feature，缺的是 **q35 完整内存拓扑**，但有两点已用实验澄清
 
-## Evidence
-- Same ehyp binary `3dfb2a0` vs pre-change `6c62cb4`: BOTH produce 0 serial on the new OVMF, identical
-  ~315k exits/s EMULATION storm. So it is not a regression from this session's work.
-- OVMF variants on this host:
-  - `/usr/share/OVMF/OVMF_CODE_4M.fd`  md5 `52da966c`  (2026.05 apt)  -> **fails**
-  - `/disks/OVMF_CODE.fd`              md5 `2b6de8bf`  (older, no SMM) -> **boots (17591 B serial)**
-  - `/disks/work/dbgfw/OVMF_CODE_4M.fd` md5 `e94c2963` (older)        -> **boots (6039 B serial)**
-- qemu + the SAME new OVMF + the same disk boots fine (GRUB loads) — so the OVMF and disk are valid;
-  ehyp's pc machine model is what the new OVMF rejects.
+### 已证实的事实（都是有实验证据）
+1. **不是本会话代码改动导致的**。同一 binary（`3dfb2a0` vs 改前 `6c62cb4`）在新 OVMF 上行为完全一致
+   （0 串口 + ~315k exits/s 的 `KVM_EXIT_INTERNAL_ERROR suberror=3 EMULATION`）。是 pod 被 OOM 重建后
+   apt 装了**新版 OVMF（2026.05，含 SMM）**；PVC 上的旧 OVMF 无 SMM。
+2. **两个 OVMF 布局需求不同**（实验证明）：
+   - 旧 OVMF：要 **3 GiB 连续低内存**（0..0xC0000000）→ ehyp 原布局，**能启动**（serial 17943，进 BdsDxe→boot）。
+   - 新 OVMF：把 DXE/运行时放到 **4 GiB 以上**；且会**在 0xFC073C38 处取指**（该地址在 0xF0000000..0xFFC00000
+     的 PCI 空洞里），期望那里是可执行内存。
+   - qemu q35 `-m 3072` 的实际布局（`info mtree` 实证）：**低 RAM 0..2G + PCI 洞 2G..4G + 高 RAM 4G..5G**，
+     并且 qemu 提供 **KVM-SMRAM / cpu-smm 地址空间**（q35 芯片组自带 SMM 框架）。
 
-## What the new OVMF does that ehyp doesn't satisfy
-1. `KVM_EXIT_INTERNAL_ERROR suberror=3` (EMULATION) at RIP `0xFC073C38`, instruction bytes garbage.
-   That address is inside the SMRAM/TSEG window (below firmware). The new OVMF enables **SMM** and its
-   SMI/SMRAM code executes near `0xFC000000`. ehyp models no TSEG -> instruction fetch from unbacked
-   GPFN -> EMULATION fail. (Adding an 8 MiB TSEG RAM slot at `0xFC000000` got OVMF going — serial
-   appeared, EMULATION storm stopped.)
-2. With TSEG backed, OVMF next page-faults (`#PF`, write, P=0) at **CR2 = 0x1_0001_4000 (4 GiB+0x14000)**,
-   RSP/RBX in `0xFC07xxxx` (its stack placed in the TSEG window). OVMF computed a high-memory address
-   (>= 4 GiB) from the memory map ehyp provides and dereferenced it while its own page tables (CR3=0x8_0000,
-   low identity map) don't cover 4 GiB. That means **ehyp's RAM/e820 description does not match what the
-   new OVMF expects for the high-memory window** — OVMF believes there is usable memory at 4 GiB+0x14000
-   that is not actually backed in the way OVMF's page tables assume.
+### 我做的 q35 改造实验（都试过了）
+- 加 TSEG RAM（0xFC000000，8MiB）→ EMULATION 风暴停，OVMF 开始出串口（一度 1283 字节）。
+- 改成 q35 分裂（低 2G + 高 RAM 4G 以上 1G）→ 4G+ 的 #PF 消失，但**仍然在 0xFC073C38 取指** → 仍失败。
+- 把整个 32-bit PCI 洞在 e820 标 reserved → 无效，OVMF 仍去 0xFC073C38。
+- **副作用**：这个 q35 分裂让**旧 OVMF 反而启动不了了**（旧 OVMF 要 3G 连续低内存）。已回退。
 
-## What a correct ehyp fix requires (q35 memory model)
-- TSEG/SMRAM backing at the address OVMF uses (started: 0xFC000000 works, 8 MiB).
-- A proper **4 GiB+ high-RAM window** AND a correct e820 + `etc/e820` RAM-top advertisement so OVMF
-  places runtime/stack at backed addresses (not a phantom 4 GiB+0x14000).
-- Possibly advertise `etc/acpi` / q35 chipset config the new OVMF reads for the 64-bit window.
+### 结论：这确实是缺 feature，而且是**两块**
+1. **q35 高内存窗口**（4GiB 以上 RAM）——新版 OVMF 的栈/运行时需要；qemu 提供，ehyp 没有。
+2. **q35 的 SMM/SMRAM 框架**——新 OVMF 在 qemu 上能用 `cpu-smm` 地址空间；ehyp 完全没有，导致它在
+   0xFC07xxxx 取指时落到 PCI 空洞 → EMULATION fault。
 
-This is a sized feature (pc/q35 memory topology parity), not a one-line fix.
+单加其中一个都不够（实验已证）。**要支持新 OVMF，需要同时实现 q35 高内存 + SMRAM 拓扑，并让 OVMF 走
+真正的 SMM 路径**——这是一个 feature 级的工作量（相当于把 pc 机器从"简单 flat 布局"升级成完整 q35）。
 
-## Immediate un-block (no code): use an OVMF that matches ehyp's model
-Point the 7-OS tomls' `firmware.code` at `/disks/OVMF_CODE.fd` (the older, non-SMM OVMF that boots).
-That restores the 7-OS regression immediately. The benchmark (microvm guests) is unaffected either way.
+## 现状态
+- 已**回退**所有实验性 pc 改动，tree 干净（= `3dfb2a0`）。
+- 旧 OVMF（`/disks/OVMF_CODE.fd`，PVC 上现成）+ 3G 布局：**能启动**（已验证 17943 字节）。
+- microvm benchmark（目标核心）：三 OS 全 OK。
+- 7-OS sweep 可用旧 OVMF 立即恢复；新 OVMF 需上面的 feature 才能跑。
