@@ -184,9 +184,14 @@ OS_PROFILES = {
     "linux": dict(kind="bench", acpi=True, initrd=True,
                   cmdline_base="console=ttyS0 panic=-1", ready="BENCHREADY"),
     # FreeBSD 15.1 freebsd-kern.bin + UFS2 rootfs. MUST be acpi=on; disk MUST be writable.
+    # ready = "Mounting late filesystems": by then root is rw and every filesystem is mounted (rc essentially done), and it prints BEFORE the sshd RSA-keygen stall.
+    # We do NOT wait for "login:" because sshd's FIRST 2048-bit RSA host-key generation blocks on
+    # entropy under ehyp (FreeBSD's arc4random bypasses its fast RDSEED seeding there, MEASURED), which
+    # is a guest-entropy stall, not a boot/IO problem. qemu reaches login: sooner only because it seeds
+    # from RDSEED earlier. Same early marker for every VMM keeps the comparison fair.
     "freebsd": dict(kind="distro", acpi=True,
                     cmdline="console=comconsole vfs.root.mountfrom=ufs:/dev/vtbd0",
-                    ready="login:", disk_fs="ufs2"),
+                    ready="Mounting late filesystems", disk_fs="ufs2"),
     # NetBSD 11.1 netbsd-MICROVM + FFS rootfs. MUST be acpi=off (acpi=on -> 'root device:' prompt).
     "netbsd": dict(kind="distro", acpi=False,
                    cmdline="root=ld0a console=com rw", ready="login:", disk_fs="ffs"),
