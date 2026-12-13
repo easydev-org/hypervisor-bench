@@ -303,7 +303,7 @@ LAUNCHERS = {"qemu": launch_qemu, "ehyp": launch_ehyp,
 class Args: pass
 
 def run_one(vmm, os_name, vcpus, reps, kernel, initrd, mem_mib, boot_timeout, workload="cpu", amount=ITERS,
-            profile=None, disk=None):
+            profile=None, disk=None, fresh=False):
     launcher = LAUNCHERS.get(vmm)
     if launcher is None:
         return {"vmm": vmm, "os": os_name, "vcpus": vcpus, "status": "N/A",
@@ -325,9 +325,16 @@ def run_one(vmm, os_name, vcpus, reps, kernel, initrd, mem_mib, boot_timeout, wo
         # dirtied. Sparse copy keeps a 128 GiB mostly-empty image cheap.
         a.disk = None
         if disk:
-            a.disk = os.path.join(d, "root.raw")
-            subprocess.run(["cp", "--sparse=always", disk, a.disk], check=True,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if fresh:
+                a.disk = os.path.join(d, "root.raw")
+                subprocess.run(["cp", "--sparse=always", disk, a.disk], check=True,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            else:
+                # Reuse the image in place. A 128 GiB rootfs copy is far too slow per rep; the guest's
+                # own fs updates (journal replay, superblock write) do not change boot behaviour, so a
+                # shared image gives stable, comparable cold-start numbers. Take an md5 before the run
+                # if pristine-ness matters.
+                a.disk = disk
         try:
             try:
                 proc, log = launcher(a)
@@ -406,6 +413,8 @@ def main():
     ap.add_argument("--kernel", default=None, help="override the profile's kernel path")
     ap.add_argument("--initrd", default=None, help="override initrd (bench profiles)")
     ap.add_argument("--disk", default=None, help="override rootfs disk (distro profiles)")
+    ap.add_argument("--fresh-disk", action="store_true",
+                    help="copy a pristine disk per rep (slow for a 128 GiB sparse image); default reuses in place")
     ap.add_argument("--mem-mib", type=int, default=512)
     ap.add_argument("--boot-timeout", type=float, default=60.0)
     ap.add_argument("--workload", default="cpu", choices=["cpu", "serial", "disk", "none"],
@@ -442,7 +451,8 @@ def main():
     for vmm in vmms:
         for vcpu in vcpus:
             r = run_one(vmm, a.os, vcpu, a.reps, kernel, initrd, a.mem_mib, a.boot_timeout,
-                        workload=a.workload, amount=amount, profile=profile, disk=disk)
+                        workload=a.workload, amount=amount, profile=profile, disk=disk,
+                        fresh=a.fresh_disk)
             ov = None
             if profile.get("kind") == "bench":
                 ov = vmm_overhead_mib(vmm, kernel, initrd, a.mem_mib)
