@@ -159,3 +159,11 @@ several EV_KEY/SYN per key; ehyp batches), both delivered within the 4 s window.
 - virtio-rng: 64 KiB entropy pool (one getrandom syscall per 64 KiB instead of per 32-byte request).
 - lock-free COM1 UART IRQ mirror (no UART mutex per vCPU exit).
 - smoke 50914737769: 23/23 at aea94eb (includes Bliss/Hurd/ReactOS); ci + kvm-boot green.
+
+
+### Final verification (commit b52ebaf, 2026-12-21)
+
+- unit tests: 360 lib + 9 fuzz + 12 cli + 15 config pass
+- `ci` 50920359782 green; `kvm-boot` 50920361116 green (boot smoke, strict sandbox, hot restart, soak)
+- full smoke 50920545645: **23/23** (Bliss/Hurd/ReactOS included)
+- 4-thread membw 5-rep median: qemu 43.3, ehyp 44.6, CH 43.6, FC 46.2 GB/s
