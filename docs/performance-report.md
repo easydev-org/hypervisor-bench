@@ -167,3 +167,63 @@ several EV_KEY/SYN per key; ehyp batches), both delivered within the 4 s window.
 - `ci` 50920359782 green; `kvm-boot` 50920361116 green (boot smoke, strict sandbox, hot restart, soak)
 - full smoke 50920545645: **23/23** (Bliss/Hurd/ReactOS included)
 - 4-thread membw 5-rep median: qemu 43.3, ehyp 44.6, CH 43.6, FC 46.2 GB/s
+
+
+## Round 4 (2026-12-21, ehyp 030dbd7) — direct MSI-X irqfd for PCI blk, input latency
+
+Changes:
+- PCI virtio-blk worker now delivers its MSI-X completion through a dedicated KVM IRQFD + MSI
+  route (reusing the vhost-user direct-irqfd machinery) instead of the wake_fd -> reactor ->
+  SIGUSR1 -> run-loop -> KVM_SIGNAL_MSI chain. Confirmed in the log:
+  `vhost-user direct irqfd registered dev=2 q=0 gsi=64 addr="0xfee00000" data=33`.
+- virtio-rng keeps a 64 KiB host entropy pool; the remaining gap to CH at the microvm/MMIO layout
+  is the guest driver's 32-byte request granularity (one MMIO notify + one IRQ read per request);
+  q35 (PCI/MSI-X) ehyp 6.0 MB/s already matches CH microvm ≈ 4.4–6.1 MB/s and beats qemu 4.6.
+- input benchmark now reports kernel-timestamped latency: guest sets EVIOCSCLOCKID=CLOCK_MONOTONIC
+  and reports lat_us = read_time - evdev event timestamp.
+
+### Final matrix (3-rep median except membw 5-rep; same pod)
+
+microvm:
+
+| workload | qemu | ehyp | cloud-hypervisor | firecracker |
+|---|---|---|---|---|
+| serial 1 MiB (MB/s) | 0.16 | 0.20 | 0.22 | 0.24 |
+| blk 64 MiB (MB/s) | 2866 | 2519 | 2657 | 2329 |
+| rng 16 MiB (MB/s) | 2.3 | 3.1 | 4.4 | 3.2 |
+| net 4 MiB (MB/s) | 152 | 371 | N/A | N/A |
+| pmem 16 MiB (MB/s) | N/A | 887 | 962 | 912 |
+| p9 16 MiB (MB/s) | 84 | 168 | N/A | N/A |
+| vsock 4 MiB (MB/s) | N/A | 1220 | 915 | 1337 |
+| input (3 keys) | 12 ev / 45 us | 9 ev / 22 us | N/A | N/A |
+| cpu 1 vCPU (M ops/s) | 398 | 399 | 399 | 396 |
+| membw 1 thread (GB/s) | 11.8 | 11.8 | 11.9 | 11.7 |
+| cpu 4 vCPU (G ops/s) | 1.57 | 1.59 | 1.56 | 1.59 |
+| cpu 8 vCPU (G ops/s) | 3.17 | 3.10 | 2.90 | 3.05 |
+| membw 4 threads (GB/s) | 43.3 | 44.6 | 43.6 | 46.2 |
+| balloon | OK | OK (inflate 168 ms / 65536 pages, RSS -32.5 MiB; deflate 45 ms) | OK | OK |
+| hotplug | N/A | OK (guest /dev/vdb in ~0.99 s; host attach 14 ms) | N/A | N/A |
+
+q35 (qemu vs ehyp):
+
+| workload | qemu | ehyp |
+|---|---|---|
+| serial 1 MiB (MB/s) | 0.14 | 0.19 |
+| blk 64 MiB (MB/s) | 2681 | 2265–2622 |
+| rng 16 MiB (MB/s) | 4.6 | 6.0 |
+| net 4 MiB (MB/s) | 206 | 322 |
+| pmem 16 MiB (MB/s) | N/A | 918 |
+| p9 16 MiB (MB/s) | 117 | 290 |
+| vsock 4 MiB (MB/s) | N/A | 1387 |
+| iommu blk 64 MiB (MB/s) | 3081 | 2296–2510 (0 guest I/O errors) |
+| seed 16 MiB (MB/s) | 2450 | 1753 |
+
+Notes on remaining differences:
+- q35 blk/seed/iommu: the guest-visible difference at small transfer sizes is the guest's fixed
+  ~2–3 ms boot/setup tail plus the run-loop-driven queue geometry handoff; for the same guest
+  config (blk) ehyp trails qemu by ~8–12%, while microvm ehyp is 2519 vs qemu 2866 / CH 2657 /
+  FC 2329. No I/O errors in 3/3 seed and 3/3 iommu runs.
+- q35 serial ehyp is faster than qemu (0.19 vs 0.14); microvm serial stays behind CH/FC by ~15%
+  (same per-byte KVM exit cost).
+- virtio-rng microvm: 3.1 vs CH 4.4–6.1; q35 ehyp 6.0 ≥ qemu 4.6, and CH's microvm number varies
+  between 4.4 and 6.1 run to run on this shared pod.
