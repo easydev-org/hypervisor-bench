@@ -1,0 +1,442 @@
+[
+  {
+    "vmm": "qemu",
+    "workload": "serial",
+    "status": "OK",
+    "reps": 5,
+    "bytes": 1048576,
+    "elapsed_us": 6530907,
+    "mb_s": 0.15311808911074679,
+    "elapsed_us_runs": [
+      6381785,
+      6452362,
+      6530907,
+      6675662,
+      6707591
+    ]
+  },
+  {
+    "vmm": "ehyp",
+    "workload": "serial",
+    "status": "OK",
+    "reps": 5,
+    "bytes": 1048576,
+    "elapsed_us": 5223418,
+    "mb_s": 0.1914455247502689,
+    "elapsed_us_runs": [
+      5105734,
+      5110139,
+      5223418,
+      5295939,
+      5386288
+    ]
+  },
+  {
+    "vmm": "cloud-hypervisor",
+    "workload": "serial",
+    "status": "OK",
+    "reps": 5,
+    "bytes": 1048576,
+    "elapsed_us": 4703043,
+    "mb_s": 0.2126282919377943,
+    "elapsed_us_runs": [
+      4685652,
+      4699770,
+      4703043,
+      4773220,
+      4816496
+    ]
+  },
+  {
+    "vmm": "firecracker",
+    "workload": "serial",
+    "status": "OK",
+    "reps": 5,
+    "bytes": 1048576,
+    "elapsed_us": 4416272,
+    "mb_s": 0.22643532825876667,
+    "elapsed_us_runs": [
+      4401138,
+      4415547,
+      4416272,
+      4424026,
+      4453740
+    ]
+  },
+  {
+    "vmm": "qemu",
+    "workload": "blk",
+    "status": "OK",
+    "reps": 5,
+    "bytes": 67108864,
+    "elapsed_us": 21183,
+    "bs": 1048576,
+    "qd": 1,
+    "mb_s": 3021.2906576027945,
+    "elapsed_us_runs": [
+      19771,
+      20188,
+      21183,
+      22203,
+      23995
+    ]
+  },
+  {
+    "vmm": "ehyp",
+    "workload": "blk",
+    "status": "OK",
+    "reps": 5,
+    "bytes": 67108864,
+    "elapsed_us": 23559,
+    "bs": 1048576,
+    "qd": 1,
+    "mb_s": 2716.5838957510928,
+    "elapsed_us_runs": [
+      22941,
+      23523,
+      23559,
+      23748,
+      26503
+    ]
+  },
+  {
+    "vmm": "cloud-hypervisor",
+    "workload": "blk",
+    "status": "OK",
+    "reps": 5,
+    "bytes": 67108864,
+    "elapsed_us": 20912,
+    "bs": 1048576,
+    "qd": 1,
+    "mb_s": 3060.44376434583,
+    "elapsed_us_runs": [
+      20463,
+      20899,
+      20912,
+      21123,
+      23082
+    ]
+  },
+  {
+    "vmm": "firecracker",
+    "workload": "blk",
+    "status": "OK",
+    "reps": 5,
+    "bytes": 67108864,
+    "elapsed_us": 27832,
+    "bs": 1048576,
+    "qd": 1,
+    "mb_s": 2299.51135383731,
+    "elapsed_us_runs": [
+      27268,
+      27539,
+      27832,
+      27984,
+      28486
+    ]
+  },
+  {
+    "vmm": "qemu",
+    "workload": "rng",
+    "status": "OK",
+    "reps": 5,
+    "bytes": 16777216,
+    "elapsed_us": 7300912,
+    "mb_s": 2.1915070336418245,
+    "elapsed_us_runs": [
+      6850095,
+      6990017,
+      7300912,
+      7869597,
+      8332527
+    ]
+  },
+  {
+    "vmm": "ehyp",
+    "workload": "rng",
+    "status": "OK",
+    "reps": 5,
+    "bytes": 16777216,
+    "elapsed_us": 4952228,
+    "mb_s": 3.230869014916115,
+    "elapsed_us_runs": [
+      4890482,
+      4946615,
+      4952228,
+      5020877,
+      5037992
+    ]
+  },
+  {
+    "vmm": "cloud-hypervisor",
+    "workload": "rng",
+    "status": "OK",
+    "reps": 5,
+    "bytes": 16777216,
+    "elapsed_us": 2495535,
+    "mb_s": 6.4114508512202795,
+    "elapsed_us_runs": [
+      2415830,
+      2426341,
+      2495535,
+      2534521,
+      3246384
+    ]
+  },
+  {
+    "vmm": "firecracker",
+    "workload": "rng",
+    "status": "OK",
+    "reps": 5,
+    "bytes": 16777216,
+    "elapsed_us": 4869266,
+    "mb_s": 3.2859161935289634,
+    "elapsed_us_runs": [
+      4758722,
+      4790802,
+      4869266,
+      4954379,
+      5309671
+    ]
+  },
+  {
+    "vmm": "qemu",
+    "workload": "net",
+    "status": "OK",
+    "reps": 5,
+    "bytes": 4194304,
+    "elapsed_us": 22694,
+    "mb_s": 176.2580417731559,
+    "elapsed_us_runs": [
+      21078,
+      22322,
+      22694,
+      23143,
+      26837
+    ]
+  },
+  {
+    "vmm": "ehyp",
+    "workload": "net",
+    "status": "OK",
+    "reps": 5,
+    "bytes": 4194304,
+    "elapsed_us": 31288,
+    "mb_s": 127.84454103809766,
+    "elapsed_us_runs": [
+      30041,
+      30763,
+      31288,
+      32284,
+      33661
+    ]
+  },
+  {
+    "vmm": "cloud-hypervisor",
+    "workload": "net",
+    "status": "N/A",
+    "reason": "CH net requires a TAP the VMM owns; the container has no shared TAP"
+  },
+  {
+    "vmm": "firecracker",
+    "workload": "net",
+    "status": "N/A",
+    "reason": "FC net requires a TAP the VMM owns; the container has no shared TAP"
+  },
+  {
+    "vmm": "qemu",
+    "workload": "pmem",
+    "status": "N/A",
+    "reason": "qemu microvm virtio-pmem NFIT overlaps low RAM (nd_pmem could not reserve region)"
+  },
+  {
+    "vmm": "ehyp",
+    "workload": "pmem",
+    "status": "OK",
+    "reps": 5,
+    "bytes": 16777216,
+    "elapsed_us": 17759,
+    "mb_s": 900.9516301593558,
+    "elapsed_us_runs": [
+      17389,
+      17585,
+      17759,
+      19230,
+      20138
+    ]
+  },
+  {
+    "vmm": "cloud-hypervisor",
+    "workload": "pmem",
+    "status": "OK",
+    "reps": 5,
+    "bytes": 16777216,
+    "elapsed_us": 15866,
+    "mb_s": 1008.445733013992,
+    "elapsed_us_runs": [
+      15709,
+      15709,
+      15866,
+      15894,
+      15915
+    ]
+  },
+  {
+    "vmm": "firecracker",
+    "workload": "pmem",
+    "status": "OK",
+    "reps": 5,
+    "bytes": 16777216,
+    "elapsed_us": 16569,
+    "mb_s": 965.6587603355664,
+    "elapsed_us_runs": [
+      15749,
+      16108,
+      16569,
+      17674,
+      17881
+    ]
+  },
+  {
+    "vmm": "qemu",
+    "workload": "p9",
+    "status": "OK",
+    "reps": 5,
+    "bytes": 16777216,
+    "elapsed_us": 163715,
+    "ops": 16,
+    "mb_s": 97.7308126927893,
+    "ops_s": 97.7308126927893,
+    "elapsed_us_runs": [
+      160442,
+      161352,
+      163715,
+      166966,
+      181000
+    ]
+  },
+  {
+    "vmm": "ehyp",
+    "workload": "p9",
+    "status": "OK",
+    "reps": 5,
+    "bytes": 16777216,
+    "elapsed_us": 96426,
+    "ops": 16,
+    "mb_s": 165.93035073527886,
+    "ops_s": 165.93035073527886,
+    "elapsed_us_runs": [
+      95868,
+      95928,
+      96426,
+      97031,
+      97145
+    ]
+  },
+  {
+    "vmm": "cloud-hypervisor",
+    "workload": "p9",
+    "status": "N/A",
+    "reason": "cloud-hypervisor has no virtio-9p device"
+  },
+  {
+    "vmm": "firecracker",
+    "workload": "p9",
+    "status": "N/A",
+    "reason": "firecracker has no virtio-9p device"
+  },
+  {
+    "vmm": "qemu",
+    "workload": "vsock",
+    "status": "N/A",
+    "reason": "qemu vhost-vsock needs /dev/vhost-vsock (not present in this container)"
+  },
+  {
+    "vmm": "ehyp",
+    "workload": "vsock",
+    "status": "OK",
+    "reps": 5,
+    "bytes": 4194304,
+    "elapsed_us": 5338,
+    "mb_s": 749.3443237167479,
+    "elapsed_us_runs": [
+      5253,
+      5307,
+      5338,
+      5483,
+      5815
+    ]
+  },
+  {
+    "vmm": "cloud-hypervisor",
+    "workload": "vsock",
+    "status": "OK",
+    "reps": 5,
+    "bytes": 4194304,
+    "elapsed_us": 4401,
+    "mb_s": 908.8843444671664,
+    "elapsed_us_runs": [
+      4300,
+      4374,
+      4401,
+      4530,
+      5219
+    ]
+  },
+  {
+    "vmm": "firecracker",
+    "workload": "vsock",
+    "status": "OK",
+    "reps": 5,
+    "bytes": 4194304,
+    "elapsed_us": 2580,
+    "mb_s": 1550.387596899225,
+    "elapsed_us_runs": [
+      2553,
+      2580,
+      2580,
+      2738,
+      3340
+    ]
+  },
+  {
+    "vmm": "qemu",
+    "workload": "input",
+    "status": "OK",
+    "reps": 5,
+    "events": 12,
+    "elapsed_us_runs": [
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  {
+    "vmm": "ehyp",
+    "workload": "input",
+    "status": "OK",
+    "reps": 5,
+    "events": 9,
+    "elapsed_us_runs": [
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  {
+    "vmm": "cloud-hypervisor",
+    "workload": "input",
+    "status": "N/A",
+    "reason": "device not implemented"
+  },
+  {
+    "vmm": "firecracker",
+    "workload": "input",
+    "status": "N/A",
+    "reason": "device not implemented"
+  }
+]
