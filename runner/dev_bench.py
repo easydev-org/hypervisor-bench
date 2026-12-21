@@ -670,8 +670,11 @@ def main():
             if r["status"] != "OK":
                 print(f"| {r['vmm']} | {r['status']} | - | - | - | - | {r.get('reason','')} |")
                 continue
+            extra = ""
+            if w == "input":
+                extra = f" events={r.get('events')} lat_us={r.get('lat_us')}"
             print(f"| {r['vmm']} | OK | {r.get('mb_s', 0):.1f} | {r.get('elapsed_us')} | "
-                  f"{r.get('bytes','-')} | {r.get('ops_s', 0):.0f} | runs={r.get('elapsed_us_runs')} |")
+                  f"{r.get('bytes','-')} | {r.get('ops_s', 0):.0f} | runs={r.get('elapsed_us_runs')}{extra} |")
         print()
 
 if __name__ == "__main__":
