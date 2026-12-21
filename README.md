@@ -148,3 +148,13 @@ Firecracker's footprint, and the honest remaining gaps (disk ROOTFS, BSD microvm
 
 This repo is measurement-first. Every table cell is backed by a JSON artifact produced by the
 runner, not hand-typed. Combos a VMM can't run are marked `N/A` with the reason.
+
+## Device-level benchmark (`runner/dev_bench.py`)
+
+`dev_bench.py` measures individual devices (serial, virtio-blk, virtio-rng, virtio-net, virtio-pmem,
+virtio-9p, virtio-vsock, virtio-input) across qemu / easy-hypervisor / Cloud Hypervisor / Firecracker
+using the same static-musl bench guest (`guests/dev/bench_dev.c`) and the same full-driver Linux
+kernel. Every VMM launches sequentially on the same host; numbers are guest-internal
+(CLOCK_MONOTONIC, us around the transfer loop). Unsupported cells are recorded as `N/A` with a reason.
+
+    python3 runner/dev_bench.py --workload all --reps 5 --out results/dev
