@@ -111,3 +111,51 @@ several EV_KEY/SYN per key; ehyp batches), both delivered within the 4 s window.
 - q35 serial: ehyp ~0.19 MB/s vs qemu ~0.13 (ehyp now faster than qemu; microvm ehyp 0.19 vs CH 0.21
   / FC 0.23, the remainder is the per-byte KVM exit cost).
 - q35 blk: ehyp 2240-2479 vs qemu 2943-3011 / CH 3232 (within ~15-20%).
+
+
+## Round 3 (2026-12-21, ehyp ac5f2b9) — final matrix after iommu/vsock/rng fixes
+
+### microvm (3-rep median, same pod/kernel/guest)
+
+| workload | qemu | ehyp | cloud-hypervisor | firecracker |
+|---|---|---|---|---|
+| serial 1 MiB (MB/s) | 0.16 | 0.20 | 0.22 | 0.24 |
+| blk 64 MiB (MB/s) | 2821 | 2496 | 2660 | 2368 |
+| rng 16 MiB (MB/s) | 2.3 | 3.1 | 6.1 | 3.2 |
+| net 4 MiB (MB/s) | 157 | 411 | N/A | N/A |
+| pmem 16 MiB (MB/s) | N/A | 853 | 987 | 979 |
+| p9 16 MiB (MB/s) | 97 | 166 | N/A | N/A |
+| vsock 4 MiB (MB/s) | N/A | 1217 | 882 | 1193 |
+| input events/3 keys | 12 | 9 | N/A | N/A |
+| cpu 1 vCPU (M ops/s) | 398 | 397 | 398 | 396 |
+| membw 1 thread (GB/s) | 11.7 | 12.0 | 11.8 | 11.7 |
+| balloon | OK | OK (inflate 168 ms, RSS -32.5 MiB; deflate 45 ms) | OK | OK |
+| hotplug | N/A | OK (guest /dev/vdb ~0.99 s, host attach 14 ms) | N/A | N/A |
+
+### q35 (qemu vs ehyp)
+
+| workload | qemu | ehyp |
+|---|---|---|
+| serial 1 MiB (MB/s) | 0.14 | 0.19 |
+| blk 64 MiB (MB/s) | 2997 | 2622 |
+| rng 16 MiB (MB/s) | 4.3 | 6.0 |
+| net 4 MiB (MB/s) | 218 | 330 |
+| pmem 16 MiB (MB/s) | N/A | 876 |
+| p9 16 MiB (MB/s) | 148 | 289 |
+| vsock 4 MiB (MB/s) | N/A | 1382 |
+| iommu blk 64 MiB (MB/s) | 2768 | 2510 (0 guest I/O errors) |
+| seed 16 MiB (MB/s) | 2457 | 1508 |
+
+### Fixes in round 3
+
+- virtio-iommu: worker now runs with IommuView DMA translation (iommu blk 1355 -> 2510 MB/s);
+  fixed a stale-generation translation-cache bug that produced intermittent guest I/O errors and
+  io_uring EINVAL on q35 iommu blk (generation re-read under the state lock).
+- virtio-blk worker status byte: GuestMemoryMmap's GuestMem has no write_u8 override, so status
+  writes went through the default Unavailable and guests saw I/O errors (fixed: delegate to
+  write_bytes). This was the real cause of the earlier linux-virtio-a smoke failure.
+- virtio-vsock: zero-copy tx/rx packet path (no per-chain Vec allocation / packet clone); design
+  credits stay batched at 128 KiB. vsock 734 -> 1217 MB/s (microvm), 782 -> 1382 MB/s (q35).
+- virtio-rng: 64 KiB entropy pool (one getrandom syscall per 64 KiB instead of per 32-byte request).
+- lock-free COM1 UART IRQ mirror (no UART mutex per vCPU exit).
+- smoke 50914737769: 23/23 at aea94eb (includes Bliss/Hurd/ReactOS); ci + kvm-boot green.
