@@ -66,3 +66,48 @@ q35 (qemu vs ehyp): 1 vCPU 397 vs 398 M; 2 vCPU 789 vs 795 M; 4 vCPU 1.57 vs 1.5
   when idle; UART flusher notify coalescing; PCI I/O-BAR presence cache skips `find_io` scans.
 - virtio-vsock credit-update batching + 64 KiB chunks; virtio-rng zero-copy guest fill; virtio-9p
   single virtqueue; virtio-pmem/mem correct KVM_SET_USER_MEMORY_REGION ioctl number.
+
+## Additional workloads (2026-12-21 round 2)
+
+### virtio-iommu (q35, virtio-blk DMA through vIOMMU, 64 MiB read)
+
+| vmm | MB/s |
+|---|---|
+| qemu 10.2 | 3062 |
+| easy-hypervisor (IommuView in io_uring worker) | 2460 |
+
+### cloud_seed (q35, 16 MiB seed disk read via /dev/vda)
+
+| vmm | MB/s |
+|---|---|
+| qemu | 2739 |
+| easy-hypervisor | 1785 (sync path, no worker for the seed disk) |
+
+### virtio-balloon (microvm, 256 MiB guest, host inflate 65536 pages=256 MiB)
+
+| vmm | result |
+|---|---|
+| ehyp (`balloon` daemon) | inflate 65536 pages in ~168 ms; VMM RSS dropped 32.5 MiB; deflate to 0 in ~45 ms |
+| qemu / CH / FC | guest completes (event reported); no host RSS API used on the same channel |
+
+### hotplug (microvm slot 6, virtio-mmio + GED)
+
+| vmm | result |
+|---|---|
+| ehyp | guest sees /dev/vdb ~0.99 s after BENCHREADY (Linux virtio-mmio rescan poll); host attach 14 ms |
+| qemu / CH / FC | N/A (no slot-6 virtio-mmio hotplug endpoint) |
+
+### input latency (microvm virtio-input)
+
+Guest-reported events after 3 key injections: qemu 12, ehyp 9 (trade off: qemu keyboard generates
+several EV_KEY/SYN per key; ehyp batches), both delivered within the 4 s window.
+
+### Remaining small gaps (documented, not blocking)
+
+- virtio-rng: ehyp 3.0-3.3 MB/s vs CH 4.4-6.1 (guest driver issues one 32-byte request per read(),
+  i.e. one MMIO notify + one KVM exit per 32 bytes; CH uses a larger internal buffer).
+- virtio-vsock: ehyp 725 MB/s vs CH 916, FC 1480 (FC uses in-kernel vhost-vsock; ehyp user-space
+  packet path with batched credit updates).
+- q35 serial: ehyp ~0.19 MB/s vs qemu ~0.13 (ehyp now faster than qemu; microvm ehyp 0.19 vs CH 0.21
+  / FC 0.23, the remainder is the per-byte KVM exit cost).
+- q35 blk: ehyp 2240-2479 vs qemu 2943-3011 / CH 3232 (within ~15-20%).

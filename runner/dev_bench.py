@@ -46,6 +46,10 @@ WORKLOADS = {
     "input": {"amount": 4},
     "cpu": {"ncpu": "auto", "iters": 20000000},
     "membw": {"mb": 64, "reps": 16, "threads": "auto"},
+    "iommu": {"amount": 64 << 20, "bs": 1 << 20, "qd": 1},
+    "seed": {"amount": 16 << 20},
+    "balloon": {"amount": 4},
+    "hotplug": {"amount": 10},
 }
 
 # Which VMMs implement each device.
@@ -60,6 +64,10 @@ SUPPORT = {
     "input": {"qemu", "ehyp"},
     "cpu": {"qemu", "ehyp", "cloud-hypervisor", "firecracker"},
     "membw": {"qemu", "ehyp", "cloud-hypervisor", "firecracker"},
+    "iommu": {"qemu", "ehyp"},
+    "seed": {"qemu", "ehyp"},
+    "balloon": {"qemu", "ehyp", "cloud-hypervisor", "firecracker"},
+    "hotplug": {"ehyp"},
 }
 NA_REASON = {
     ("net", "cloud-hypervisor"): "CH net requires a TAP the VMM owns; the container has no shared TAP",
@@ -179,6 +187,14 @@ def guest_cmdline(a):
     elif w == "membw":
         t = a.threads if a.threads and a.threads != "auto" else a.vcpus
         payload = f"membw {a.mb} {a.reps_mem} {t}"
+    elif w == "iommu":
+        payload = f"blk /dev/vda {a.amount} {a.bs} {a.qd} r"
+    elif w == "seed":
+        payload = f"seed /dev/vda {a.amount}"
+    elif w == "balloon":
+        payload = f"balloon {a.amount}"
+    elif w == "hotplug":
+        payload = f"hotplug {a.amount}"
     else:
         payload = "serial 1024"
     return f"console=ttyS0 panic=-1 -- {payload}"
@@ -210,11 +226,13 @@ def launch_qemu(a):
     w = a.workload
     # q35 is a PC machine: it needs a disk; use the disk for blk and a tiny dummy otherwise so the
     # device set matches ehyp q35 (which validates the same rule).
-    if w == "blk" or (q35 and a.dummy_disk):
-        disk = a.disk if w == "blk" else a.dummy_disk
+    if w in ("blk", "iommu"):
+        disk = a.disk
         if w == "blk":
             cmd += ["-drive", f"file={disk},if=none,format=raw,id=target",
                     "-device", f"virtio-blk{suffix},drive=target"]
+        elif w == "iommu":
+            cmd += ["-drive", f"file={disk},if=none,format=raw,id=target"]
         else:
             cmd += ["-drive", f"file={disk},if=none,format=raw,id=dummy",
                     "-device", f"virtio-blk{suffix},drive=dummy"]
@@ -230,6 +248,14 @@ def launch_qemu(a):
                 "-device", f"virtio-pmem{suffix},memdev=m0"]
     elif w == "input":
         cmd += ["-device", f"virtio-keyboard{suffix}"]
+    elif w == "iommu":
+        # virtio-iommu + virtio-blk with iommu_platform=on (DMA translated through the vIOMMU)
+        cmd += ["-device", "virtio-iommu-pci", "-device", "virtio-blk-pci,drive=target,iommu_platform=on,disable-legacy=on"]
+    elif w == "seed":
+        seed = os.path.join(a.workdir, "seed.raw")
+        with open(seed, "wb") as f:
+            f.write(b"\0" * (16 << 20))
+        cmd += ["-drive", f"file={seed},if=none,format=raw,id=seed", "-device", f"virtio-blk{suffix},drive=seed"]
     return subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL, start_new_session=True), log
 
@@ -268,7 +294,7 @@ def launch_ehyp(a):
     w = a.workload
     if w == "blk":
         lines += [f'[[disks]]', f'path = "{a.disk}"', "overlay = false"]
-    elif q35 and a.dummy_disk:
+    elif q35 and a.dummy_disk and w not in ("seed", "hotplug", "iommu"):
         lines += [f'[[disks]]', f'path = "{a.dummy_disk}"', "overlay = false"]
     if w == "rng":
         lines += ["[virtio.rng]", "enabled = true"]
@@ -284,10 +310,26 @@ def launch_ehyp(a):
                   f'listen = "tcp:127.0.0.1:{a.port}"']
     elif w == "input":
         lines += ["[display]", 'device = "virtio-gpu"', "[input]", "virtio_input = true"]
+    elif w == "iommu":
+        lines += ["[virtio.iommu]", "enabled = true", 'devices = ["virtio-blk"]']
+        lines += [f'[[disks]]', f'path = "{a.disk}"', "overlay = false"]
+    elif w == "seed":
+        seed = os.path.join(a.workdir, "seed.raw")
+        with open(seed, "wb") as f:
+            f.write(b"\0" * (16 << 20))
+        lines += [f'[[disks]]', f'path = "{seed}"', "overlay = false"]
+    elif w == "balloon":
+        lines += ["balloon = true"]
+    elif w == "hotplug":
+        if a.machine == "microvm":
+            lines += ["hotplug = true"]
+            lines += [f'[[disks]]', f'path = "{a.disk}"', "overlay = false"]
+        else:
+            lines += [f'[[disks]]', f'path = "{a.disk}"', "overlay = false"]
     with open(toml, "w") as f:
         f.write("\n".join(lines) + "\n")
-    if w == "input":
-        # daemon so the runner can inject keys over HTTP
+    if w in ("input", "hotplug", "balloon"):
+        # daemon so the runner can drive the control API over HTTP
         cmd = [hb.binpath("EHYP_BIN", "/usr/local/bin/ehyp", "ehyp"), "serve",
                "--config", toml, "--listen", f"127.0.0.1:{a.http_port}"]
     else:
@@ -351,16 +393,17 @@ LAUNCHERS = {"qemu": launch_qemu, "ehyp": launch_ehyp,
 def parse_result(data, workload):
     # The guest emits one RESULT line on /dev/console (no kmsg echo since the guest writes only to
     # the console). Take the last complete line for this workload and parse its key=value fields.
+    # The iommu workload reuses the blk workload string (same guest loop, DMA via vIOMMU).
+    wl = "blk" if workload == "iommu" else workload
     best = None
-    for m in re.finditer(rb"RESULT " + workload.encode() + rb" status=(\w+)([^\r\n\x00]*)", data):
+    for m in re.finditer(rb"RESULT " + wl.encode() + rb" status=(\w+)([^\r\n\x00]*)", data):
         status = m.group(1).decode()
         rest = m.group(2).decode("ascii", "replace")
         kv = {}
         for pat in re.finditer(r"(\w+)=(-?\d+)", rest):
             kv[pat.group(1)] = int(pat.group(2))
-        # A valid result has at least one numeric field besides status.
-        if kv:
-            best = (status, kv)
+        # Accept status-only results (e.g. `RESULT balloon status=OK`).
+        best = (status, kv)
     if best is None:
         return None
     status, kv = best
@@ -374,6 +417,9 @@ def run_one(vmm, workload, a, reps, boot_timeout=20.0):
     if vmm not in SUPPORT[workload]:
         return {"vmm": vmm, "workload": workload, "status": "N/A",
                 "reason": NA_REASON.get((workload, vmm), "device not implemented")}
+    if a.machine == "q35" and workload == "hotplug":
+        return {"vmm": vmm, "workload": workload, "status": "N/A",
+                "reason": "disk hotplug is implemented on the microvm virtio-mmio slot 6 only (q35 has no PCIe hotplug endpoint)"}
     if a.machine == "q35" and workload == "input" and vmm == "ehyp":
         return {"vmm": vmm, "workload": workload, "status": "N/A",
                 "reason": "virtio-input is only wired on microvm/mmio; q35 input uses xHCI/PS2"}
@@ -410,7 +456,7 @@ def run_one(vmm, workload, a, reps, boot_timeout=20.0):
             p.dummy_disk = os.path.join(d, "dummy.raw")
             subprocess.run(["dd", "if=/dev/zero", f"of={p.dummy_disk}", "bs=1K", "count=64",
                             "status=none"], check=True)
-            if workload == "blk":
+            if workload in ("blk", "iommu", "hotplug", "seed"):
                 p.disk = os.path.join(d, "d.raw")
                 subprocess.run(["dd", "if=/dev/zero", f"of={p.disk}", "bs=1M", "count=64",
                                 "status=none"], check=True)
@@ -475,6 +521,34 @@ def run_one(vmm, workload, a, reps, boot_timeout=20.0):
                         results.append({"status": "FAIL", "reason": f"qemu monitor: {e}"})
                         hb.killpg(proc)
                         continue
+            if workload == "hotplug":
+                # ehyp daemon: attach a second disk via the HTTP control API and time the guest seeing it
+                time.sleep(0.2)
+                hp = os.path.join(d, "d2.raw")
+                subprocess.run(["dd", "if=/dev/zero", f"of={hp}", "bs=1M", "count=1",
+                                "status=none"], check=True)
+                try:
+                    subprocess.run(["curl", "-s", "-X", "POST",
+                                    f"http://127.0.0.1:{a.http_port}/api/command",
+                                    "-d", json.dumps({"command": "hotplug", "path": hp})],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+                except Exception:
+                    pass
+            if workload == "balloon":
+                time.sleep(0.3)
+                subprocess.run(["curl", "-s", "-X", "POST",
+                                f"http://127.0.0.1:{a.http_port}/api/command",
+                                "-d", json.dumps({"command": "balloon", "pages": 65536})],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                time.sleep(0.5)
+                for _ in range(100):
+                    out = subprocess.run(["curl", "-s", "-X", "POST",
+                                          f"http://127.0.0.1:{a.http_port}/api/command",
+                                          "-d", '{"command":"balloon"}'],
+                                         capture_output=True).stdout
+                    if b'"balloon_actual":65536' in out:
+                        break
+                    time.sleep(0.05)
             data = hb.read_log(log)
             deadline = time.time() + 20.0
             res = None
@@ -515,8 +589,8 @@ def run_one(vmm, workload, a, reps, boot_timeout=20.0):
     ok.sort(key=lambda r: r.get("elapsed_us", 0))
     mid = ok[len(ok) // 2]
     out = {"vmm": vmm, "workload": workload, "status": "OK", "reps": len(ok)}
-    for k in ("bytes", "elapsed_us", "ops", "events", "bs", "qd", "ncpu", "iters",
-              "cpu_us", "cycles", "sum", "threads", "mb_s_guest", "cold_host_s", "booted_rss_mib"):
+    for k in ("bytes", "elapsed_us", "ops", "events", "bs", "qd", "ncpu", "iters", "dev_bytes",
+              "cpu_us", "cycles", "sum", "threads", "mb_s_guest", "cold_host_s", "booted_rss_mib", "lat_us"):
         if k in mid:
             out[k] = mid[k]
     if "bytes" in mid and mid.get("elapsed_us", 0) > 0:
