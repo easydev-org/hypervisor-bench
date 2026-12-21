@@ -79,3 +79,21 @@ so it must be built; the debug build's RSS is larger than the others.
 | openvmm | ✅ | ❌ | ❌ |
 
 Unsupported cells are reported `N/A` by the runner with the reason, never fabricated.
+
+## Device-level benchmark matrix
+
+`runner/dev_bench.py` boots `guests/dev/bench_dev.c` (static musl `/init`) on the same full-driver
+Linux kernel with one device per boot and parses `RESULT <mode> status=OK bytes= elapsed_us=`.
+
+| device | qemu 10.2 | easy-hypervisor | cloud-hypervisor v55 | firecracker v1.18 |
+|---|---|---|---|---|
+| serial | OK | OK | OK | OK |
+| virtio-blk | OK | OK | OK | OK |
+| virtio-rng | OK | OK | OK | OK |
+| virtio-net (slirp TCP) | OK | OK | N/A (needs VMM-owned TAP) | N/A (needs VMM-owned TAP) |
+| virtio-pmem | N/A (microvm NFIT overlaps low RAM) | OK | OK | OK |
+| virtio-9p | OK | OK | N/A (no device) | N/A (no device) |
+| virtio-vsock | N/A (needs /dev/vhost-vsock) | OK | OK | OK |
+| virtio-input | OK | OK | N/A (no device) | N/A (no device) |
+
+Results are recorded in `results/dev/run-*.json` (plus a summary table printed by the runner).
