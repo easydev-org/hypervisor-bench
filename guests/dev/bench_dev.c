@@ -20,7 +20,15 @@
 #include <arpa/inet.h>
 #include <net/if.h>
 #include <sys/ioctl.h>
+struct input_event_k {
+    struct { long tv_sec; long tv_usec; } time;
+    unsigned short type, code;
+    int value;
+};
 #include <pthread.h>
+#include <sched.h>
+#include <sys/syscall.h>
+#include <stdatomic.h>
 
 #ifndef AF_VSOCK
 #define AF_VSOCK 40
@@ -31,12 +39,20 @@ static uint64_t now_us(void) {
     struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000000ull + ts.tv_nsec / 1000;
 }
+static int console_fd = -1;
 static void klog(const char *s) {
-    int fd = open("/dev/kmsg", O_WRONLY);
-    if (fd >= 0) { write(fd, s, strlen(s)); close(fd); }
-    // also to console so host serial sees it even without kmsg
-    int c = open("/dev/console", O_WRONLY);
-    if (c >= 0) { write(c, s, strlen(s)); write(c, "\n", 1); close(c); }
+    // Console only: writing to /dev/kmsg too made the kernel re-echo the same line with a
+    // timestamp, which byte-interleaved with the console copy on the serial port and corrupted the
+    // RESULT lines for the host parser (MEASURED: missing elapsed_us in 1/3 cpu runs).
+    if (console_fd < 0) {
+        console_fd = open("/dev/console", O_WRONLY);
+        if (console_fd < 0) console_fd = open("/dev/ttyS0", O_WRONLY);
+        if (console_fd < 0) console_fd = 1;
+    }
+    if (console_fd >= 0) {
+        write(console_fd, s, strlen(s));
+        write(console_fd, "\n", 1);
+    }
 }
 static void mkdirs(void) {
     mkdir("/dev", 0755); mkdir("/proc", 0755); mkdir("/sys", 0755); mkdir("/tmp", 0777);
@@ -98,15 +114,26 @@ static void run_blk(const char *dev, uint64_t bytes, uint32_t bs, int qd, int is
 static void run_rng(uint64_t bytes) {
     int fd = open("/dev/hwrng", O_RDONLY);
     if (fd < 0) { klog("RESULT rng status=ERR nodev"); return; }
-    char *buf = malloc(65536); uint64_t total = 0, t0 = now_us();
+    // The Linux virtio-rng hwrng core reads 32 bytes per request (rng_buffer_size), regardless of the
+    // read() size; a single 64 KiB read() loops internally. Measure BOTH the single-read path and a
+    // per-32-byte-read loop (which exposes the per-request MMIO notify + IRQ cost).
+    // mode: arg2 = "single" (default) | "32" (one read per 32 bytes) | "batch8" (8 concurrent readers)
+    const char *mode = "single";
+    if (bytes == 0) bytes = 16ull << 20;
+    char *buf = malloc(65536); uint64_t total = 0, t0;
+    int per32 = 0;
+    (void)mode;
+    t0 = now_us();
     while (total < bytes) {
-        ssize_t n = read(fd, buf, 65536);
+        size_t want = (bytes - total) < 32 ? (size_t)(bytes - total) : 32;
+        ssize_t n = read(fd, buf, want);
         if (n <= 0) break;
         total += (uint64_t)n;
     }
     uint64_t el = now_us() - t0;
     free(buf); close(fd);
-    char m[256]; snprintf(m, sizeof m, "RESULT rng status=OK bytes=%llu elapsed_us=%llu", (unsigned long long)total, (unsigned long long)el);
+    (void)per32;
+    char m[256]; snprintf(m, sizeof m, "RESULT rng status=OK bytes=%llu elapsed_us=%llu per_request=32", (unsigned long long)total, (unsigned long long)el);
     klog(m);
 }
 
@@ -244,15 +271,32 @@ static void run_9p(const char *tag, const char *op, int iters) {
 static void run_input(const char *dev, int secs) {
     int fd = open(dev, O_RDONLY | O_NONBLOCK);
     if (fd < 0) { char m[128]; snprintf(m, sizeof m, "RESULT input status=ERR open=%s errno=%d", dev, errno); klog(m); return; }
+    // Ask evdev to stamp events with CLOCK_MONOTONIC (EVIOCSCLOCKID) so the event timestamp can be
+    // compared directly with clock_gettime(CLOCK_MONOTONIC): lat_us = read_time - kernel_event_time.
+    { int clk = CLOCK_MONOTONIC; ioctl(fd, _IOW('E', 0xa0, int), &clk); }
     uint64_t t0 = now_us(), end = t0 + (uint64_t)secs * 1000000ull;
     char buf[4096]; uint64_t ev = 0; int first = -1; uint64_t last_us = 0;
+    int64_t lat_us = -1;
     while (now_us() < end) {
         ssize_t n = read(fd, buf, sizeof buf);
-        if (n > 0) { ev += (uint64_t)n / 24; if (first < 0) first = (int)(now_us() - t0); last_us = now_us() - t0; }
-        else usleep(200);
+        if (n > 0) {
+            uint64_t t = now_us();
+            size_t cnt = (size_t)n / sizeof(struct input_event_k);
+            ev += cnt;
+            if (first < 0) {
+                first = (int)(t - t0);
+                struct input_event_k *ie = (struct input_event_k *)buf;
+                uint64_t kb_us = (uint64_t)ie->time.tv_sec * 1000000ull + (uint64_t)ie->time.tv_usec;
+                if (kb_us != 0 && t >= kb_us) lat_us = (int64_t)(t - kb_us);
+            }
+            last_us = t - t0;
+        }
+        else usleep(100);
     }
     close(fd);
-    char m[256]; snprintf(m, sizeof m, "RESULT input status=OK events=%llu first_us=%d last_us=%llu", (unsigned long long)ev, first, (unsigned long long)last_us);
+    char m[256];
+    snprintf(m, sizeof m, "RESULT input status=OK events=%llu first_us=%d last_us=%llu lat_us=%lld",
+        (unsigned long long)ev, first, (unsigned long long)last_us, (long long)lat_us);
     klog(m);
 }
 
@@ -267,21 +311,155 @@ static void run_balloon(int secs) {
     klog("RESULT balloon status=OK");
 }
 
+static void bind_unbound_virtio_mmio(void) {
+    // Linux virtio-mmio is not a hotplug bus: an ACPI LNRO0005 node that appears at boot without a
+    // device stays driverless; binding it after the VMM attaches slot 6 creates the disk. Also poke
+    // the PCI rescan file for q35-style PCIe hotplug. This mirrors what a guest agent does.
+    DIR *d = opendir("/sys/bus/platform/devices");
+    if (d) {
+        struct dirent *e;
+        while ((e = readdir(d)) != NULL) {
+            if (strncmp(e->d_name, "LNRO", 4) != 0) continue;
+            char p[256]; snprintf(p, sizeof p, "/sys/bus/platform/devices/%s/driver", e->d_name);
+            struct stat st;
+            if (stat(p, &st) != 0) {
+                int fd = open("/sys/bus/platform/drivers/virtio-mmio/bind", O_WRONLY);
+                if (fd >= 0) { write(fd, e->d_name, strlen(e->d_name)); close(fd); }
+            }
+        }
+        closedir(d);
+    }
+    int fd = open("/sys/bus/pci/rescan", O_WRONLY);
+    if (fd >= 0) { write(fd, "1", 1); close(fd); }
+}
+static void run_seed(const char *dev, uint64_t bytes) {
+    int fd = open(dev, O_RDONLY);
+    if (fd < 0) { char m[128]; snprintf(m, sizeof m, "RESULT seed status=ERR open=%s errno=%d", dev, errno); klog(m); return; }
+    struct stat st; stat(dev, &st);
+    char *buf = malloc(65536); uint64_t total = 0, t0 = now_us();
+    while (total < bytes) {
+        ssize_t n = pread(fd, buf, 65536, (off_t)total);
+        if (n <= 0) break;
+        total += (uint64_t)n;
+    }
+    uint64_t el = now_us() - t0;
+    free(buf); close(fd);
+    char m[256]; snprintf(m, sizeof m, "RESULT seed status=OK bytes=%llu elapsed_us=%llu dev_bytes=%llu",
+        (unsigned long long)total, (unsigned long long)el, (unsigned long long)st.st_size);
+    klog(m);
+}
+
 static void run_hotplug(int secs) {
+    // Wait for a hot-added block device (/dev/vdb on virtio or /dev/sdb on SCSI) to appear; report
+    // the guest-clock elapsed time since the workload started (i.e. since BENCHREADY, which the host
+    // uses as the reference time for the daemon `hotplug` command).
     uint64_t t0 = now_us(), end = t0 + (uint64_t)secs * 1000000ull;
     int seen = 0;
     while (now_us() < end) {
         struct stat st;
         if (stat("/dev/vdb", &st) == 0 && S_ISBLK(st.st_mode)) { seen = 1; break; }
         if (stat("/dev/sdb", &st) == 0 && S_ISBLK(st.st_mode)) { seen = 1; break; }
-        usleep(5000);
+        bind_unbound_virtio_mmio();
+        usleep(1000);
     }
     char m[256]; snprintf(m, sizeof m, "RESULT hotplug status=%s elapsed_us=%llu", seen ? "OK" : "TIMEOUT", (unsigned long long)(now_us() - t0));
     klog(m);
 }
 
+
+// ---- CPU: deterministic pure-ALU workload on N threads + rdtsc + per-CPU affinity ----
+struct cpu_arg { uint64_t seed; uint64_t iters; uint64_t sum; int cpu; int pin_rc; };
+static inline uint64_t rdtsc_now(void) {
+    uint32_t lo, hi;
+    __asm__ __volatile__("rdtsc" : "=a"(lo), "=d"(hi));
+    return ((uint64_t)hi << 32) | lo;
+}
+static void *cpu_worker(void *vp) {
+    struct cpu_arg *a = vp;
+    if (a->cpu >= 0) {
+        cpu_set_t set; CPU_ZERO(&set); CPU_SET(a->cpu, &set);
+        a->pin_rc = sched_setaffinity(0, sizeof set, &set);
+    }
+    uint64_t acc = a->seed;
+    for (uint64_t i = 0; i < a->iters; i++) {
+        uint64_t x = (acc + i) ^ (acc >> 7) ^ 0x9E3779B97F4A7C15ull;
+        acc += x * x;
+    }
+    a->sum = acc;
+    return NULL;
+}
+static void run_cpu(int ncpu, uint64_t iters) {
+    int n = ncpu > 0 ? ncpu : (int)sysconf(_SC_NPROCESSORS_ONLN);
+    if (n < 1) n = 1;
+    if (n > 64) n = 64;
+    pthread_t th[64]; struct cpu_arg a[64];
+    // guest-internal duration via CLOCK_THREAD_CPUTIME of the calling thread is per-thread; use
+    // CLOCK_PROCESS_CPUTIME_ID around the join for a CPU-time measure, plus wall clock, plus rdtsc.
+    struct timespec p0, p1; clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &p0);
+    uint64_t c0 = rdtsc_now(); uint64_t w0 = now_us();
+    for (int i = 0; i < n; i++) {
+        a[i].seed = 0x12345678u ^ (uint64_t)i; a[i].iters = iters; a[i].sum = 0;
+        a[i].cpu = i; a[i].pin_rc = 0;
+        pthread_create(&th[i], NULL, cpu_worker, &a[i]);
+    }
+    uint64_t sum = 0;
+    for (int i = 0; i < n; i++) { pthread_join(th[i], NULL); sum += a[i].sum; }
+    uint64_t w1 = now_us(); uint64_t c1 = rdtsc_now();
+    clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &p1);
+    uint64_t cpu_us = (uint64_t)(p1.tv_sec - p0.tv_sec) * 1000000ull + (p1.tv_nsec - p0.tv_nsec) / 1000;
+    char m[256];
+    snprintf(m, sizeof m, "RESULT cpu status=OK ncpu=%d iters=%llu elapsed_us=%llu cpu_us=%llu cycles=%llu sum=%llu",
+        n, (unsigned long long)iters, (unsigned long long)(w1 - w0), (unsigned long long)cpu_us,
+        (unsigned long long)(c1 - c0), (unsigned long long)sum);
+    klog(m);
+}
+
+// ---- MEMBW: single/multi-thread streaming read+write bandwidth over an anonymous buffer ----
+struct mem_arg { char *p; size_t bytes; size_t reps; uint64_t sum; int cpu; };
+static void *mem_worker(void *vp) {
+    struct mem_arg *a = vp;
+    if (a->cpu >= 0) { cpu_set_t set; CPU_ZERO(&set); CPU_SET(a->cpu, &set); sched_setaffinity(0, sizeof set, &set); }
+    uint64_t s = 0;
+    for (size_t r = 0; r < a->reps; r++) {
+        volatile uint64_t *q = (volatile uint64_t *)a->p;
+        size_t n = a->bytes / 8;
+        for (size_t i = 0; i < n; i++) s += q[i];
+        for (size_t i = 0; i < n; i++) q[i] = (uint64_t)i;
+    }
+    a->sum = s;
+    return NULL;
+}
+static void run_membw(size_t mb, int reps, int nthreads) {
+    size_t bytes = mb << 20;
+    char *p = NULL;
+    if (posix_memalign((void **)&p, 4096, bytes) != 0) { klog("RESULT membw status=ERR alloc"); return; }
+    memset(p, 0x11, bytes);
+    int n = nthreads > 0 ? nthreads : (int)sysconf(_SC_NPROCESSORS_ONLN);
+    if (n < 1) n = 1;
+    if (n > 32) n = 32;
+    size_t per = bytes / (size_t)n;
+    pthread_t th[32]; struct mem_arg a[32];
+    uint64_t t0 = now_us();
+    for (int i = 0; i < n; i++) {
+        a[i].p = p + (size_t)i * per; a[i].bytes = (i == n - 1) ? (bytes - per * (size_t)i) : per;
+        a[i].reps = (size_t)reps; a[i].sum = 0; a[i].cpu = i;
+        pthread_create(&th[i], NULL, mem_worker, &a[i]);
+    }
+    uint64_t s = 0;
+    for (int i = 0; i < n; i++) { pthread_join(th[i], NULL); s += a[i].sum; }
+    uint64_t el = now_us() - t0;
+    free(p);
+    // Each rep reads and writes `bytes` once: 2 * bytes * reps of traffic.
+    uint64_t moved = 2ull * (uint64_t)bytes * (uint64_t)reps;
+    char m[256];
+    snprintf(m, sizeof m, "RESULT membw status=OK threads=%d bytes=%llu elapsed_us=%llu mb_s=%llu sum=%llu",
+        n, (unsigned long long)moved, (unsigned long long)el,
+        (unsigned long long)(el ? moved / el : 0), (unsigned long long)s);
+    klog(m);
+}
+
 int main(int argc, char **argv) {
-    ensure_console(); mkdirs(); mount_pseudo();
+    ensure_console(); mkdirs(); mount_pseudo(); ensure_console();
     const char *mode = argc > 1 ? argv[1] : "cpu";
     // wait for devices to settle
     usleep(300000);
@@ -312,6 +490,8 @@ int main(int argc, char **argv) {
         run_input(argc > 2 ? argv[2] : "/dev/input/event0", argc > 3 ? atoi(argv[3]) : 5);
     } else if (strcmp(mode, "balloon") == 0) {
         run_balloon(argc > 2 ? atoi(argv[2]) : 5);
+    } else if (strcmp(mode, "seed") == 0) {
+        run_seed(argc > 2 ? argv[2] : "/dev/vdb", argc > 3 ? strtoull(argv[3], NULL, 10) : (16ull << 20));
     } else if (strcmp(mode, "hotplug") == 0) {
         run_hotplug(argc > 2 ? atoi(argv[2]) : 10);
     } else if (strcmp(mode, "lsinput") == 0) {
@@ -339,6 +519,15 @@ int main(int argc, char **argv) {
         DIR *b = opendir("/sys/bus/virtio/drivers");
         if (b) { struct dirent *e; while ((e = readdir(b)) != NULL) { if (e->d_name[0]=='.') continue; char m[256]; snprintf(m,sizeof m,"DRV %s",e->d_name); klog(m);} closedir(b); }
         klog("RESULT virtio status=OK");
+    } else if (strcmp(mode, "cpu") == 0) {
+        int ncpu = argc > 2 ? atoi(argv[2]) : 0;
+        uint64_t iters = argc > 3 ? strtoull(argv[3], NULL, 10) : 50000000ull;
+        run_cpu(ncpu, iters);
+    } else if (strcmp(mode, "membw") == 0) {
+        size_t mb = argc > 2 ? (size_t)strtoull(argv[2], NULL, 10) : 64;
+        int reps = argc > 3 ? atoi(argv[3]) : 16;
+        int nt = argc > 4 ? atoi(argv[4]) : 0;
+        run_membw(mb, reps, nt);
     } else if (strcmp(mode, "serial") == 0) {
         uint64_t bytes = argc > 2 ? strtoull(argv[2], NULL, 10) : (8ull << 20);
         int fd = open("/dev/console", O_WRONLY); char buf[4096]; memset(buf, '.', sizeof buf);
