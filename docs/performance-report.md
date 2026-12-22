@@ -373,3 +373,27 @@ Root causes fixed:
 6. `Ring::drain` single-direct-descriptor fast path avoids `walk_chain`/batch allocation for
    virtio-rng's one 32-byte request per kick.
 7. `VirtioMmio::pump_rx` no longer calls `VirtioDevice::poll` a second time per loop.
+
+## Round 11 (2026-12-22, ehyp d08f96a) — GSI24+ irqfd completion and IommuView caches
+
+Same pod, q35 5-rep medians (unless noted):
+
+| workload | qemu | easy-hypervisor (before) | easy-hypervisor (after) |
+|---|---|---|---|
+| virtio-blk+iommu q35 64 MiB | 2709 MB/s | 2382 MB/s | **2714 MB/s** |
+| rng 16 MiB microvm (3-rep) | 2.0–2.2 MB/s | 3.3–3.4 MB/s | 3.3–3.4 MB/s (same; ioctl removed) |
+| rng 16 MiB q35 | 4.5–4.6 MB/s | 6.1–6.2 MB/s | 6.1–6.2 MB/s |
+
+- `IommuView` per-thread page/range translation caches for the virtio-blk worker behind
+  virtio-iommu, keyed by a monotonic instance id (never a pointer, so address reuse cannot
+  alias) plus the mapping generation; generation is re-read under the state lock before
+  storing a translation. 3/3 runs: 0 guest I/O errors. q35 iommu 2382 -> 2714 MB/s.
+  (The prior TLS attempt was reverted alongside an unrelated PCI blk direct-irqfd change
+  during a smoke investigation; neither FreeBSD nor OpenBSD smoke configs use a virtio-iommu.)
+- ioapic2 (GSI >= 24, non-split irqchip) virtio-mmio completion now uses a KVM_IRQFD + MSI
+  route (`KVM_SET_GSI_ROUTING` refreshed when the guest reprograms the RTE) instead of one
+  `KVM_SIGNAL_MSI` ioctl per completion. Confirmed registered on GSI 31 with addr
+  0xfee00000/data 0x21 for virtio-rng. Throughput neutral on this pod (the ioctl was cheap
+  next to the MMIO exits); kept as a structural improvement. Restricted to `!split_irqchip`:
+  under split-irqchip the userspace-IOAPIC2 level assert did not reach the guest through the
+  LAPIC-only irqfd (microvm-freebsd hung at `vtblk0` probe); split keeps `KVM_SIGNAL_MSI`.
