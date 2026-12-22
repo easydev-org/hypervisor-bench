@@ -297,3 +297,14 @@ now equal/faster), iommu 2433–2829 (qemu 2684–2862), 4/4 iommu runs 0 guest 
 4 MiB q35 blk: 5247–5458 us (was 7528–8657; qemu ~5150–7383). microvm 4 MiB blk: 2904–3381 us
 (was 3879–4585). Other q35 devices unchanged: serial 0.18 (qemu 0.14), rng 6.0 (qemu 4.6),
 net 316 (qemu 214), pmem 913, p9 280 (qemu 147), vsock 1350.
+
+
+## Round 8 (2026-12-22, ehyp 0ae3085) — IommuView lock-free per-thread caches
+
+- IommuView translation is now lock-free on the hit path: per-thread TLS page cache and contiguous
+  range cache keyed by (generation-counter Arc pointer, generation, iova, len/phys). The state
+  generation is bumped on every MAP/UNMAP/attach/detach/reset, so it is a complete invalidation
+  token; entries only exist for page-aligned translations with both page edges contiguous, so the
+  earlier sub-page mapping aliasing bug cannot recur.
+- q35 iommu 64 MiB, 5-rep medians: ehyp 2787 MB/s vs qemu 2749; 5/5 runs 0 guest I/O errors
+  (previously 2402 MB/s, 0 errors). Same bandwidth as plain q35 blk.
