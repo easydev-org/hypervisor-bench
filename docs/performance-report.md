@@ -432,3 +432,26 @@ Notes:
 pod: `serve --fork` tree shows only `serve` + `run`; `state` / `restart` (hot: snapshot →
 respawn with `--restore`) / `stop` work; `--multi` launch → run / state / restart / stop works;
 the standalone `supervise` subcommand keeps the same implementation and crash auto-restart.
+
+## Round 14 (2026-12-22, ehyp f6f3487) — split-irqchip benchmark coverage
+
+`runner/dev_bench.py` gained `--irqchip kernel|split` (default kernel). ehyp microvm with
+`irqchip = "split"` (same qemu/CH/FC-style userspace IOAPIC0/PIT/PIC), 3-rep medians, 1 vCPU
+unless noted:
+
+| workload | split 1 vCPU | kernel 1 vCPU (Round 12) | split 2 vCPU |
+|---|---|---|---|
+| serial 1 MiB | 0.27 MB/s (3.84 s) | 0.26 MB/s (3.95 s) | 0.27 MB/s (3.81 s) |
+| blk 64 MiB 1 MiB/qd1 | **2840 MB/s** (22.5 ms) | 2402–2456 MB/s | 2354 MB/s |
+| rng 16 MiB | 3.2 MB/s (4.97 s) | 3.2 MB/s (4.95 s) | 3.4 MB/s (4.75 s) |
+| slirp net 4 MiB | 387–395 MB/s | 370–400 MB/s | 413 MB/s |
+| pmem 16 MiB | 862 MB/s | 885–903 MB/s | — |
+| 9p 16 MiB | 177 MB/s | 173–175 MB/s | — |
+| vsock 4 MiB | 991 MB/s | 1241–1263 MB/s | — |
+| input latency | 26 µs | 23 µs | — |
+| seed 16 MiB | 1408 MB/s | 1427–1438 MB/s | — |
+| hotplug guest | 216 ms | 1168 ms (varies) | — |
+
+Split is at parity with kernel-irqchip on serial/rng/net/p9/seed/pmem; `ioeventfd` (datamatch=0
+u32 → len 4) does deliver kicks under split (see docs/architecture.md §10), so the blk worker's
+io_uring path runs under split too. No split-specific fix was needed.
