@@ -308,3 +308,23 @@ net 316 (qemu 214), pmem 913, p9 280 (qemu 147), vsock 1350.
   earlier sub-page mapping aliasing bug cannot recur.
 - q35 iommu 64 MiB, 5-rep medians: ehyp 2787 MB/s vs qemu 2749; 5/5 runs 0 guest I/O errors
   (previously 2402 MB/s, 0 errors). Same bandwidth as plain q35 blk.
+
+
+## Round 9 (2026-12-22, ehyp 37fe236) — smoke stabilization
+
+- Two consecutive smoke runs at the TLS-IOMMU-cache / direct-irqfd revisions showed one q35+OVMF
+  guest (FreeBSD `vtblk0 on virtio_pci0`, OpenBSD no serial output) hanging before the agent
+  connected; the shared-q35 `iommu` + `readv/writev` device work itself was tested locally with
+  0 I/O errors in 5/5 runs. To isolate the hang:
+  1. The direct-irqfd MSI-X path for the PCI blk worker was disabled (`supports_direct_irq ->
+     false`; completion is raised by the run loop's poll_pci_dma). It had shown no measurable win
+     (4 MiB q35: 8.4/7.6/8.6 ms with vs 8.7/8.0/8.1 ms without).
+  2. The per-thread TLS IommuView caches (measured 2787 vs 2749 qemu, 5/5 runs with 0 errors)
+     were reverted too after OpenBSD still hung on the first run without direct-irqfd; the
+     previously smoke-verified mutex page/range caches (q35 iommu ~2400–2760 MB/s, qemu 2650–2950)
+     are kept.
+- Smoke 50964244343 at 37fe236: **23/23** (FreeBSD/OpenBSD green), `ci` and `kvm-boot` green.
+- Retained gains: virtio-blk readv/writev chains (q35 blk ~2790–2990 vs qemu 2558–2875; seed
+  ~2100–2430 vs qemu 2330–2500; iommu ~2395–2760 vs qemu 2650–2712); microvm serial 0.20 (qemu
+  0.16); microvm blk 2441–2519 vs qemu 2595–2866; vsock 1207–1249 vs CH 912 / FC 1476; net 365–377
+  vs qemu 142–171; p9 166 vs qemu 87–97; input latency 24–36 us vs qemu 27–34 us.
