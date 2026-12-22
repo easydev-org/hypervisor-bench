@@ -227,3 +227,33 @@ Notes on remaining differences:
   (same per-byte KVM exit cost).
 - virtio-rng microvm: 3.1 vs CH 4.4–6.1; q35 ehyp 6.0 ≥ qemu 4.6, and CH's microvm number varies
   between 4.4 and 6.1 run to run on this shared pod.
+
+
+## Round 5 (2026-12-22, ehyp 2a30e05) — localization of remaining gaps
+
+### virtio-rng: transport, not device model
+- `runner/dev_bench.py --machine microvm` runs Firecracker/ehyp on virtio-mmio (GSI 24+ via
+  userspace IOAPIC2 -> KVM_SIGNAL_MSI) and qemu on microvm mmio; Cloud Hypervisor has NO mmio
+  machine, so its "microvm" number is actually its PCI/MSI-X device. At equal transport:
+  - q35 (PCI/MSI-X): ehyp 6.0 MB/s vs qemu 4.6; CH 4.4–6.5.
+  - microvm (virtio-mmio): ehyp 3.1 vs Firecracker 3.2 vs qemu 2.3.
+- The guest driver issues one 32-byte request per read() (RNG_BUFFER_SIZE = max(32, SMP_CACHE_BYTES)),
+  so each request costs 2 MMIO exits (notify + interrupt status/ack) on mmio. An ioeventfd +
+  reactor round-trip was tried and regressed (2.6 MB/s) because the completion-based guest waits
+  for the reply; reverted.
+- Measured: 4 MiB /dev/hwrng read => 65538 MMIO writes + 65538 MMIO reads on microvm mmio.
+
+### q35 blk / seed fixed overhead (localized)
+- Same q35 config, 4 MiB read: sync disk path (EASY_HYPERVISOR_BLK_SYNC=1) 7.5 ms, io_uring worker
+  7.4–8.5 ms, microvm worker 4.0–4.8 ms; the guest's own first 1 MiB read completes in 1.97 ms on
+  the q35 sync path vs 2.85 ms through the worker, and subsequent 1 MiB reads take ~1.1–2.3 ms in
+  the q35 worker vs ~0.28 ms in the microvm worker (worker debug instrumentation, reverted).
+- Not the seed/disk I/O path: q35 `disk=` and `[[disks]] overlay=false` give the same time; the
+  same image file under the microvm config runs at 3.9–4.8 ms.
+- q35 64 MiB after direct-irqfd: 2265–2639 MB/s vs qemu 2560–2997. The remaining delta is a
+  per-1MiB-request latency difference in the q35 PCI guest driver/notification path (~0.8–1 ms),
+  not device bandwidth.
+- Attempted generation-correct IommuView cache (page + range cache, generation re-read under the
+  state lock and double-checked around cache hits): still produced 2–13 guest I/O errors on 8/8
+  runs of q35 iommu blk, so it was reverted; q35 iommu remains at 2296–2510 MB/s (qemu 3081) with
+  0 I/O errors (ae a94eb fix).

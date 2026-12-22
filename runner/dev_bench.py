@@ -590,7 +590,7 @@ def run_one(vmm, workload, a, reps, boot_timeout=20.0):
     mid = ok[len(ok) // 2]
     out = {"vmm": vmm, "workload": workload, "status": "OK", "reps": len(ok)}
     for k in ("bytes", "elapsed_us", "ops", "events", "bs", "qd", "ncpu", "iters", "dev_bytes",
-              "cpu_us", "cycles", "sum", "threads", "mb_s_guest", "cold_host_s", "booted_rss_mib", "lat_us"):
+              "cpu_us", "cycles", "sum", "threads", "mb_s_guest", "cold_host_s", "booted_rss_mib", "lat_us", "first_us", "last_us"):
         if k in mid:
             out[k] = mid[k]
     if "bytes" in mid and mid.get("elapsed_us", 0) > 0:

@@ -72,15 +72,17 @@ static void ensure_console(void) {
 }
 
 // ---- block IO: read or write <bytes> from <dev> with <bs> blocks and <qd> outstanding ----
-struct blk_arg { int fd; uint64_t off, bytes; uint32_t bs; int is_write; uint64_t done; };
+struct blk_arg { int fd; uint64_t off, bytes; uint32_t bs; int is_write; uint64_t done; uint64_t t_start; int first_us; };
 static void *blk_worker(void *p) {
     struct blk_arg *a = p;
     void *buf;
     if (posix_memalign(&buf, 4096, a->bs)) return NULL;
     memset(buf, 0x5a, a->bs);
     uint64_t off = a->off, end = a->off + a->bytes;
+    a->first_us = -1;
     while (off < end) {
         ssize_t n = a->is_write ? pwrite(a->fd, buf, a->bs, off) : pread(a->fd, buf, a->bs, off);
+        if (a->first_us < 0) a->first_us = (int)(now_us() - a->t_start);
         if (n <= 0) break;
         a->done += (uint64_t)n;
         off += (uint64_t)n;
@@ -99,15 +101,15 @@ static void run_blk(const char *dev, uint64_t bytes, uint32_t bs, int qd, int is
     uint64_t t0 = now_us();
     for (int i = 0; i < qd; i++) {
         a[i].fd = fd; a[i].off = (uint64_t)i * per; a[i].bytes = (i == qd - 1) ? (bytes - per * (uint64_t)i) : per;
-        a[i].bs = bs; a[i].is_write = is_write; a[i].done = 0;
+        a[i].bs = bs; a[i].is_write = is_write; a[i].done = 0; a[i].t_start = t0;
         pthread_create(&th[i], NULL, blk_worker, &a[i]);
     }
-    uint64_t total = 0;
-    for (int i = 0; i < qd; i++) { pthread_join(th[i], NULL); total += a[i].done; }
+    uint64_t total = 0; int first = -1;
+    for (int i = 0; i < qd; i++) { pthread_join(th[i], NULL); total += a[i].done; if (a[i].first_us >= 0 && (first < 0 || a[i].first_us < first)) first = a[i].first_us; }
     uint64_t el = now_us() - t0;
     close(fd);
-    char m[256]; snprintf(m, sizeof m, "RESULT blk status=OK bytes=%llu elapsed_us=%llu bs=%u qd=%d rw=%s",
-        (unsigned long long)total, (unsigned long long)el, bs, qd, is_write ? "w" : "r");
+    char m[256]; snprintf(m, sizeof m, "RESULT blk status=OK bytes=%llu elapsed_us=%llu bs=%u qd=%d rw=%s first_us=%d",
+        (unsigned long long)total, (unsigned long long)el, bs, qd, is_write ? "w" : "r", first);
     klog(m);
 }
 
