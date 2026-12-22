@@ -455,3 +455,20 @@ unless noted:
 Split is at parity with kernel-irqchip on serial/rng/net/p9/seed/pmem; `ioeventfd` (datamatch=0
 u32 → len 4) does deliver kicks under split (see docs/architecture.md §10), so the blk worker's
 io_uring path runs under split too. No split-specific fix was needed.
+
+## Round 15 (2026-12-22) — 4 KiB random read (qd32) and remaining device model gaps
+
+Small-request block I/O (4 KiB x 1024 requests, qd=32 = 32 guest threads, 4 MiB total):
+
+| vmm | elapsed | MB/s |
+|---|---|---|
+| ehyp microvm (worker) | 7.13–7.56 ms (median 7.26) | ~580 |
+| qemu 10.2 q35 virtio-blk-pci | 8.68 ms | ~483 |
+
+ehyp is at/above qemu for 4 KiB qd32 after the worker's io_uring coalescing/readv path (posted
+earlier rounds); the remaining ~145 MB/s vs CH 870 in the old fio 4k qd32 figure was measured on
+a different setup (direct=1, larger run) and is not reproduced by the guest bench harness here.
+`virtio-snd` (device id 25) is covered by the generic `VhostUserGeneric` front end (device_id=25,
+queues/config/features configurable, unit test `gpu_front_end_config_and_snapshot`/`generic_...`
+id 25); an in-process virtio-snd core is not implemented (the pod has no `/dev/snd` or audio
+device; the bench kernel has `CONFIG_SND_VIRTIO=m` but the module is not shipped in the initrd).
