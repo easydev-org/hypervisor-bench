@@ -494,3 +494,16 @@ device; the bench kernel has `CONFIG_SND_VIRTIO=m` but the module is not shipped
 - **Device completion futures**: `defer::EventSignal` reusable completion future wired into
   `notify_wake()` and awaited by the tokio reactor `select!`; net 394 MB/s, vsock 1198 MB/s,
   input 24 us after the change.
+
+## Round 17 (2026-12-22, ehyp 57f7efc) — post-merge regression (PR #1 Windows/macOS support)
+
+PR #1 (squash `57f7efc`, +5361/-770: xHCI/USB MSD, HPET legacy route, warm reset, ACPI CPUs/cpu_hotplug,
+virtio-vga, multi-port AHCI, TAP/share forward, multi-range RAM) merged onto `bea0b3d`. Pod benchmark
+after merge (ehyp191), microvm 1-rep unless noted: serial 0.3 MB/s, blk 64 MiB qd1 2661 MB/s, rng 3.2,
+net 324.8 (3-rep median 378.3), pmem 898.6, p9 158.7 (3-rep 176.5), vsock 1103.1, seed 1362.3
+(3-rep 1354.1), input 24 us, balloon/hotplug OK. q35: seed 2295.9, blk 2966.1, net 323.6. 4 KiB qd32
+7.25 ms (3-rep 7.25-7.32, median 7.25). virtio-snd e2e (q35, libasound 96000 bytes) sink md5 matches
+expected stream; virtio-mem `size_mib=64` -> MemTotal 540208 kB, daemon plugged 64 MiB. Within noise of
+pre-merge Round 16; no functional or performance regression. CI: ci + kvm-boot green on `57f7efc`.
+Known follow-up: PR #1 brought 31 release warnings (pre-merge was 0), to be cleaned in the P0 plan
+(docs/remaining-work.md Round 17).
