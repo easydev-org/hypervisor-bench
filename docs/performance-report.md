@@ -472,3 +472,25 @@ a different setup (direct=1, larger run) and is not reproduced by the guest benc
 queues/config/features configurable, unit test `gpu_front_end_config_and_snapshot`/`generic_...`
 id 25); an in-process virtio-snd core is not implemented (the pod has no `/dev/snd` or audio
 device; the bench kernel has `CONFIG_SND_VIRTIO=m` but the module is not shipped in the initrd).
+
+## Round 16 (2026-12-22, ehyp 7fc8083 + f545de6 + 824b0db) — packed ring, virtio-snd, virtio-mem, future completion
+
+- **Packed virtqueue (VIRTIO_F_RING_PACKED, feature bit 34)** now offered by the generic virtio
+  transports for rng/9p/vsock/serial/scsi/fs/pmem/mem/snd/iommu; Linux guests negotiate it
+  automatically (pod confirmed via `packed add_used` tracing + functional runs). 3-rep microvm:
+  p9 172.6 MB/s, rng 3.2 MB/s, blk 64 MiB qd1 2750 MB/s, 4 KiB qd32 6.28 ms (vs 7.0 ms split),
+  pmem 866 MB/s, serial 0.25 MB/s — no regression vs Round 12.
+- **virtio-snd (id 25) in-process core** verified end to end in the pod with rebuilt 7.3.9
+  modules (`soundcore/snd/snd-timer/snd-pcm/virtio_snd.ko`) in the initrd: q35 and microvm both
+  bind `/dev/snd/pcmC0D0p`, libasound plays 24000 frames (96000 bytes, 48 kHz S16 stereo) and the
+  `file:` sink md5 matches the expected sample stream (`4ada84f8...`).
+- **virtio-mem daemon API**: q35 and microvm `MemTotal` shrinks 736816 -> 540208 kB and grows to
+  605744 kB after `{"command":"mem","size_mib":64|128}`; daemon reports plugged 256 -> 64 -> 128 MiB.
+- **seed 64 KiB qd1**: inline pread/pwrite fast path for qd1 <=64 KiB chains; 5-rep median ~10.6 ms
+  (1505 MB/s) vs ~10.8 ms (1575 MB/s) before, no material change (bottleneck is the guest qd1
+  exit/IRQ round trip; qemu q35 2334-2565 MB/s). No regression on 4 KiB qd32 (7.0-7.4 ms) or
+  64 MiB qd1 blk (2377-2492 MB/s).
+- **pmem**: `MADV_WILLNEED` warmup measured no gain (880-885 vs 885 MB/s), reverted.
+- **Device completion futures**: `defer::EventSignal` reusable completion future wired into
+  `notify_wake()` and awaited by the tokio reactor `select!`; net 394 MB/s, vsock 1198 MB/s,
+  input 24 us after the change.
