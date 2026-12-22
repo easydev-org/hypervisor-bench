@@ -279,3 +279,21 @@ and 0 guest I/O errors.
   p9 167 (qemu 97); vsock 1218 (CH 912, FC 1476); input lat 24 us (qemu 32 us).
 - q35: iommu 2299–2501 (qemu 2845–2952, 0 I/O errors); seed 1726 (qemu 2105–2607); blk
   2416–2639 vs qemu 2559–2997.
+
+
+## Round 7 (2026-12-22, ehyp 943d5a9) — virtio-blk multi-descriptor chains use readv/writev
+
+Root cause of the q35 per-1MiB-request latency (1.1–2.3 ms vs microvm 0.28 ms): the worker
+submitted ONE io_uring Read/Write per descriptor in the chain. Linux splits a single 1 MiB read()
+across many descriptors (5–8 pages in a chain), so the request completed as N sequential CQEs with
+~20 us each; the worker debug log showed a single request taking 1200–2400 us on a multi-descriptor
+chain vs 220 us when it happened to be one descriptor. Fix: coalesce physically contiguous
+descriptors into one Read/Write; for non-contiguous multi-descriptor chains submit a single
+Readv/Writev over the chain's iovecs (pinned until the CQE). Same worker is used by q35 blk, seed
+and iommu.
+
+Results (q35, 3-rep medians): blk 2559–3036 MB/s (qemu 2552–2738), seed 2614–2687 (qemu 2600–2639,
+now equal/faster), iommu 2433–2829 (qemu 2684–2862), 4/4 iommu runs 0 guest I/O errors.
+4 MiB q35 blk: 5247–5458 us (was 7528–8657; qemu ~5150–7383). microvm 4 MiB blk: 2904–3381 us
+(was 3879–4585). Other q35 devices unchanged: serial 0.18 (qemu 0.14), rng 6.0 (qemu 4.6),
+net 316 (qemu 214), pmem 913, p9 280 (qemu 147), vsock 1350.
