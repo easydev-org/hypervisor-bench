@@ -397,3 +397,38 @@ Same pod, q35 5-rep medians (unless noted):
   next to the MMIO exits); kept as a structural improvement. Restricted to `!split_irqchip`:
   under split-irqchip the userspace-IOAPIC2 level assert did not reach the guest through the
   LAPIC-only irqfd (microvm-freebsd hung at `vtblk0` probe); split keeps `KVM_SIGNAL_MSI`.
+
+## Round 12 (2026-12-22, ehyp 1820951) — CH/FC re-installed, full 4-VMM microvm matrix
+
+Cloud Hypervisor v55 (`/tmp/ch-static`) and Firecracker v1.18 (`/tmp/fc`) re-uploaded to the pod;
+same kernel/initrd; 3-rep medians (`runner/dev_bench.py`, microvm unless noted):
+
+| workload | qemu 10.2 | ehyp | cloud-hypervisor v55 | firecracker v1.18 |
+|---|---|---|---|---|
+| serial 1 MiB | 0.16 MB/s (6.41 s) | **0.26 MB/s (3.95 s)** | 0.22 (4.75 s) | 0.23 (4.43 s) |
+| virtio-blk 64 MiB 1 MiB/qd1 | 2589–3071 | 2402–2456 | 2614–3028 | 2266–2293 |
+| virtio-rng 16 MiB | 2.3 MB/s | 3.2 MB/s | 6.0–6.1 MB/s | 2.6–3.2 MB/s |
+| slirp net 4 MiB | 156–169 MB/s | **370–400 MB/s** | N/A (needs TAP) | N/A (needs TAP) |
+| virtio-pmem 16 MiB | N/A (NFIT overlap) | 885–903 MB/s | 939–945 MB/s | 940–953 MB/s |
+| virtio-9p 16 MiB | 87–88 MB/s | **173–175 MB/s** | N/A | N/A |
+| virtio-vsock 4 MiB | N/A (no /dev/vhost-vsock) | 1241–1263 MB/s | 779–844 MB/s | 1352–1515 MB/s |
+| virtio-input latency | 42 µs | **23 µs** | N/A | N/A |
+| seed 16 MiB | 2421–2579 MB/s | 1427–1438 MB/s | N/A | N/A |
+| cpu 1 vCPU | 398.0 M ops/s | 397.7 M | 398.7 M | ok |
+| membw 1 thread | 11.5 GB/s | **12.5 GB/s** | 11.2 GB/s | 11.8 GB/s |
+| cold boot / RSS | 0.92 s / 190 MiB | **0.89 s / 130 MiB** | 0.92–0.97 s / 138 MiB | 0.80–0.87 s / 131–133 MiB |
+
+Notes:
+- serial, rng, net, p9, input, membw and boot/RSS now lead qemu; rng is level with FC 3.2 and
+  below CH 6.0 (CH's rng is on PCI/MSI-X, not mmio); vsock sits between CH and FC; pmem is ~4–6%
+  below CH/FC (page-fault/EPT dominated).
+- microvm seed (64 KiB pread loop) is ~58% of qemu: per-request worker round-trip dominates at
+  qd1 64 KiB; the q35 1 MiB/qd1 blk and seed paths are at/above qemu (Rounds 10–11).
+
+## Round 12b — supervise forks `run` directly
+
+`serve --fork` and `serve --multi` now run the supervision loop on a leader thread and fork the
+`run` child directly (leader → run, 2 processes) instead of leader → supervise → run (3). On the
+pod: `serve --fork` tree shows only `serve` + `run`; `state` / `restart` (hot: snapshot →
+respawn with `--restore`) / `stop` work; `--multi` launch → run / state / restart / stop works;
+the standalone `supervise` subcommand keeps the same implementation and crash auto-restart.
