@@ -257,3 +257,25 @@ Notes on remaining differences:
   state lock and double-checked around cache hits): still produced 2–13 guest I/O errors on 8/8
   runs of q35 iommu blk, so it was reverted; q35 iommu remains at 2296–2510 MB/s (qemu 3081) with
   0 I/O errors (ae a94eb fix).
+
+
+## Round 6 (2026-12-22, ehyp f53cbb2)
+
+### iommu cache bug found and fixed
+`@VERIFY` logging showed cached translations differing from fresh ones for the same IOVA page
+inside one generation (same MMIO write to a bounce-buffer page was treated as writable, later as
+read-only). Root cause: the cache stored `pa - off` as the page base even when the covering mapping
+starts at a sub-page `virt_start` (Linux maps tiny unaligned DMA buffers such as the 1-byte status
+field at sub-page IOVA). Caching `state.translate(endpoint, page)` itself (only when both page
+edges are contiguous) eliminates the mismatch: 6/6 runs with verification on showed 0 mismatches
+and 0 guest I/O errors.
+- IommuView now keeps a page + contiguous-range cache (generation re-read under the state lock
+  when populating): q35 iommu blk 2212 -> 2299–2501 MB/s (5-rep median 2501 at b0a2512), 0 I/O
+  errors (5/5 runs, qemu 2845–2952), i.e. ~85% of qemu and same size as plain q35 blk.
+
+### Round 6 matrix (3-rep median)
+- microvm: serial 0.20 (qemu 0.16, CH 0.22, FC 0.24); blk 2459 (qemu 2595, CH 2713, FC 2374);
+  rng 3.1 (qemu 2.3, CH 5.9, FC 3.3); net 377 (qemu 171); pmem 901 (CH 995, FC 995);
+  p9 167 (qemu 97); vsock 1218 (CH 912, FC 1476); input lat 24 us (qemu 32 us).
+- q35: iommu 2299–2501 (qemu 2845–2952, 0 I/O errors); seed 1726 (qemu 2105–2607); blk
+  2416–2639 vs qemu 2559–2997.
