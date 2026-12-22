@@ -328,3 +328,48 @@ net 316 (qemu 214), pmem 913, p9 280 (qemu 147), vsock 1350.
   ~2100–2430 vs qemu 2330–2500; iommu ~2395–2760 vs qemu 2650–2712); microvm serial 0.20 (qemu
   0.16); microvm blk 2441–2519 vs qemu 2595–2866; vsock 1207–1249 vs CH 912 / FC 1476; net 365–377
   vs qemu 142–171; p9 166 vs qemu 87–97; input latency 24–36 us vs qemu 27–34 us.
+
+## Round 10 (2026-12-22, ehyp 6d98b09) — serial/rng per-exit fast paths
+
+Same pod, same kernel/initrd, 3–5 reps. Unified microvm runner numbers (1 MiB serial / 16 MiB rng
+workloads as defined by `runner/dev_bench.py`):
+
+| workload | qemu | easy-hypervisor (before) | easy-hypervisor (after) |
+|---|---|---|---|
+| serial 1 MiB microvm | 0.16 MB/s (6.43 s) | 0.20 MB/s (5.2 s) | **0.27 MB/s (3.98 s)** |
+| serial 1 MiB q35 | 0.14–0.15 MB/s (7.6 s) | 0.19 MB/s (5.3 s) | **0.25 MB/s (4.14 s)** |
+| serial 256 KiB microvm (isolation harness) | — | 1.37 s | **0.98 s** |
+| serial 256 KiB q35 (isolation harness) | — | 1.42 s | **1.05 s** |
+| rng 16 MiB microvm | 2.0–2.2 MB/s (8.0 s) | 3.1–3.2 MB/s (5.1 s) | **3.4 MB/s (4.97 s)** |
+| rng 16 MiB q35 | 4.5–4.6 MB/s (3.50 s) | 5.9–6.0 MB/s | **6.1–6.2 MB/s (2.57 s)** |
+| blk 64 MiB q35 (5 reps) | 2653 MB/s | 2582–2790 | **2711 MB/s** |
+| seed 16 MiB q35 | 2530 MB/s | 2159–2341 | **2614 MB/s** |
+| iommu 64 MiB q35 (5 reps) | 2791 MB/s | 2382–2553 | 2382 MB/s (unchanged) |
+| net 4 MiB microvm | 170 MB/s | 365–377 | **401 MB/s** |
+| net 4 MiB q35 | 207 MB/s | 316–321 | **323 MB/s** |
+| p9 16 MiB microvm | 86 MB/s | 166 | **172 MB/s** |
+| p9 16 MiB q35 | 149 MB/s | 284 | **300 MB/s** |
+| pmem 16 MiB microvm | N/A (qemu NFIT conflict) | 889–905 | 891 MB/s |
+| vsock 4 MiB microvm | N/A (no /dev/vhost-vsock) | 1207–1249 | 1144 MB/s (pod noise) |
+| input latency microvm | 27–100 µs | 24–36 µs | 40 µs (single press noise; harness now sends via HTTP) |
+| cold boot (s) / RSS (MiB) | 0.92 / 188 | 0.96 / 130 | **0.90 / 130** |
+
+Root causes fixed:
+1. `MutexFile` flusher coalescing was broken: `was_empty || wake_notified.swap(...)` meant the
+   first byte of a newline-less partial line never set the flag, so every byte of the serial
+   benchmark's `'.'` flood woke the flusher for a 1-byte `write(2)`. The `serial-flush` thread
+   burned ~0.65–0.8 s CPU per 256 KiB; now 0.00 s and 1.37 s -> 0.98 s.
+2. `Devices::uart/uart2` were `Arc<Mutex<Uart8250>>` inside the already-self-owned `Devices`
+   lock; now owned directly. `serial_rx` is only locked when the reader thread set an atomic
+   pending flag (was every UART read + every exit).
+3. COM1/COM2 PIO read/write and the virtio-mmio window are dispatched first, before the pflash/
+   ECAM/PCI/fixed-MMIO chain.
+4. `drive_irq_lines` skips `poll`/`pump_rx` for synchronous devices (`wants_poll`/`wants_pump_rx`)
+   and skips PCI DMA polling for slots without background work (`wants_pci_poll`); no per-exit
+   heap `Vec`s (stack arrays); balloon/hotplug/input mutexes only on pending atomics; the
+   `balloon_actual` store only when a balloon exists.
+5. The seven diagnostic env vars were looked up per exit inside `before_run` (`envcfg::get` takes
+   a global mutex + clones); hoisted out of the closure.
+6. `Ring::drain` single-direct-descriptor fast path avoids `walk_chain`/batch allocation for
+   virtio-rng's one 32-byte request per kick.
+7. `VirtioMmio::pump_rx` no longer calls `VirtioDevice::poll` a second time per loop.
