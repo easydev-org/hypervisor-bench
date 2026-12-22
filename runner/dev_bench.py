@@ -274,7 +274,7 @@ def launch_ehyp(a):
             f'kernel = "{a.kernel}"',
             f'initrd = "{a.initrd}"',
             f'cmdline = "{guest_cmdline(a)}"',
-            'irqchip = "kernel"',
+            f'irqchip = "{getattr(a, "irqchip", "kernel")}"',
         ]
     else:
         lines = [
@@ -288,7 +288,7 @@ def launch_ehyp(a):
             f'cmdline = "{guest_cmdline(a)}"',
             "mptable = true",
             "pit = true",
-            'irqchip = "kernel"',
+            f'irqchip = "{getattr(a, "irqchip", "kernel")}"',
             "smp = true",
         ]
     w = a.workload
@@ -429,6 +429,7 @@ def run_one(vmm, workload, a, reps, boot_timeout=20.0):
         p = A()
         p.workdir = d
         p.machine = a.machine
+        p.irqchip = a.irqchip
         p.vcpus = a.vcpus
         p.ncpu = a.ncpu
         p.iters = a.iters
@@ -625,6 +626,8 @@ def main():
     ap.add_argument("--qd", type=int, default=0)
     ap.add_argument("--http-port", type=int, default=18090)
     ap.add_argument("--machine", default="microvm", choices=["microvm", "q35"])
+    ap.add_argument("--irqchip", default="kernel", choices=["kernel", "split"],
+                    help="ehyp irqchip for microvm configs (default kernel; split = qemu/CH-style)")
     ap.add_argument("--vcpus", type=int, default=1)
     ap.add_argument("--iters", type=int, default=0)
     ap.add_argument("--mb", type=int, default=0)
@@ -645,6 +648,7 @@ def main():
         wa.iters = a.iters or WORKLOADS[w].get("iters", 0)
         wa.http_port = a.http_port
         wa.machine = a.machine
+        wa.irqchip = a.irqchip
         wa.vcpus = a.vcpus
         wa.ncpu = WORKLOADS[w].get("ncpu") if w in WORKLOADS else None
         wa.iters = a.iters or WORKLOADS.get(w, {}).get("iters", 0)
